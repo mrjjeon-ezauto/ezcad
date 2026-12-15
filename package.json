@@ -1,6 +1,6 @@
 {
   "name": "ezcad",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "EZCAD - 윈도우/맥 공용 2D CAD",
   "scripts": {
     "dev": "vite",

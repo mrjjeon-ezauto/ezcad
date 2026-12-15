@@ -29,7 +29,12 @@ export interface PlotOptions {
   lineWidth: number;
   margin: number;
   center: boolean;
+  /** Plot offset from the lower-left corner in mm (when not centred). */
+  offset?: [number, number];
+  /** Plot style: monochrome (default), colour or grayscale. */
+  style?: PlotStyle;
 }
+export type PlotStyle = 'mono' | 'color' | 'gray';
 
 export interface FlatPath { pts: Pt[]; color: number; closed: boolean; fill: boolean; dash?: number[]; /** WIPEOUT: filled with paper white, no outline. */ white?: boolean }
 export interface FlatText { p: Pt; h: number; rot: number; text: string; align: 0 | 1 | 2; color: number; mirrored: boolean; wf?: number }
@@ -167,14 +172,15 @@ export function extents(d: Drawing): Box {
   return boxValid(b) ? b : { x1: 0, y1: 0, x2: 420, y2: 297 };
 }
 
-function rgb(aci: number, mono: boolean): [number, number, number] {
-  if (mono || aci === 7 || aci === 255) return [0, 0, 0];
+function rgb(aci: number, mono: boolean, style?: PlotStyle): [number, number, number] {
+  if (style === 'mono' || (mono && style !== 'color' && style !== 'gray') || aci === 7 || aci === 255) return [0, 0, 0];
   const css = aciToCss(aci);
   const n = parseInt(css.slice(1), 16);
   let r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
   // darken very light colors (yellow, cyan) for white paper
   const lum = 0.299 * r + 0.587 * g + 0.114 * b;
   if (lum > 180) { const f = 180 / lum; r *= f; g *= f; b *= f; }
+  if (style === 'gray') { const v = Math.round(Math.min(0.299 * r + 0.587 * g + 0.114 * b, 150)); return [v, v, v]; }
   return [Math.round(r), Math.round(g), Math.round(b)];
 }
 
@@ -195,52 +201,143 @@ export function plotLayout(o: PlotOptions) {
   const ph = o.size ? o.size[1] : o.landscape ? Math.min(a, b) : Math.max(a, b);
   const aw = Math.max(o.area.x2 - o.area.x1, 1e-9), ah = Math.max(o.area.y2 - o.area.y1, 1e-9);
   const s = o.scale === 'fit' ? Math.min((pw - 2 * o.margin) / aw, (ph - 2 * o.margin) / ah) : 1 / o.scale;
-  const ox = o.center ? (pw - aw * s) / 2 : o.margin;
-  const oy = o.center ? (ph - ah * s) / 2 : o.margin;
+  const ox = o.center ? (pw - aw * s) / 2 : o.margin + (o.offset?.[0] ?? 0);
+  const oy = o.center ? (ph - ah * s) / 2 : o.margin + (o.offset?.[1] ?? 0);
   return { pw, ph, s, ox, oy };
 }
 
+/** One sheet of a plot job: a drawing (in the given space) and how to put it on paper. */
+export interface PlotPage { d: Drawing; space?: string | null; o: PlotOptions }
+
+/** Plot one sheet (compat wrapper). */
 export async function plotPdf(d: Drawing, o: PlotOptions, fontUrl: string): Promise<Uint8Array> {
-  const { pw, ph, s, ox, oy } = plotLayout(o);
-  const doc = new jsPDF({ orientation: o.landscape ? 'landscape' : 'portrait', unit: 'mm', format: [pw, ph], compress: true });
-  const { paths, texts } = flatten(d);
-  const X = (p: Pt) => ox + (p.x - o.area.x1) * s;
-  const Y = (p: Pt) => ph - (oy + (p.y - o.area.y1) * s);
-  doc.setLineCap('round');
-  doc.setLineJoin('round');
-  doc.setLineWidth(o.lineWidth);
-  // clip to the paper's printable area
-  for (const path of paths) {
-    if (path.pts.length < 2) continue;
-    const [r, g, b] = rgb(path.color, o.mono);
-    doc.setDrawColor(r, g, b);
-    doc.setFillColor(r, g, b);
-    if (path.white) doc.setFillColor(255, 255, 255);
-    if (path.dash) doc.setLineDashPattern(path.dash.map(v => Math.max(v * s, 0.1)), 0);
-    else doc.setLineDashPattern([], 0);
-    const start = path.pts[0];
-    const segs: [number, number][] = [];
-    for (let i = 1; i < path.pts.length; i++) segs.push([X(path.pts[i]) - X(path.pts[i - 1]), Y(path.pts[i]) - Y(path.pts[i - 1])]);
-    doc.lines(segs, X(start), Y(start), [1, 1], path.fill ? 'F' : 'S', path.closed);
-  }
-  if (texts.length) {
-    doc.addFileToVFS('NanumGothic.ttf', await loadFont(fontUrl));
-    doc.addFont('NanumGothic.ttf', 'NanumGothic', 'normal');
-    doc.setFont('NanumGothic', 'normal');
-    for (const t of texts) {
-      const hmm = t.h * s;
-      if (hmm < 0.3) continue;
-      const [r, g, b] = rgb(t.color, o.mono);
-      doc.setTextColor(r, g, b);
-      // cap height of NanumGothic ~ 0.72 em
-      doc.setFontSize((hmm / 0.72) / 0.352778);
-      const deg = (t.rot * 180) / Math.PI;
-      const wf = t.wf ?? 1;
-      const w = doc.getTextWidth(t.text) * wf;
-      const shift = t.align === 1 ? -w / 2 : t.align === 2 ? -w : 0;
-      const x = X(t.p) + shift * Math.cos(t.rot), y = Y(t.p) - shift * Math.sin(t.rot);
-      doc.text(t.text, x, y, { angle: deg, baseline: 'alphabetic', ...(wf !== 1 ? { horizontalScale: wf } : {}) });
+  return plotPages([{ d, o }], fontUrl);
+}
+
+/** Plot several sheets into one PDF (one page each; pages may have different paper sizes). */
+export async function plotPages(pages: PlotPage[], fontUrl: string): Promise<Uint8Array> {
+  let doc: jsPDF | null = null;
+  let fontReady = false;
+  const flatCache = new Map<string, ReturnType<typeof flatten>>();
+  const keyOf = (pg: PlotPage) => `${pages.findIndex(x => x.d === pg.d)}|${pg.space ?? ''}`;
+  for (const pg of pages) {
+    const o = pg.o;
+    const { pw, ph, s, ox, oy } = plotLayout(o);
+    const orient = pw > ph ? 'landscape' : 'portrait';
+    if (!doc) doc = new jsPDF({ orientation: orient, unit: 'mm', format: [pw, ph], compress: true });
+    else doc.addPage([pw, ph], orient);
+    const key = keyOf(pg);
+    let flat = flatCache.get(key);
+    if (!flat) {
+      const d = pg.d, prev = d.space;
+      if (pg.space !== undefined) d.setSpace(pg.space);
+      try { flat = flatten(d); } finally { if (pg.space !== undefined) d.setSpace(prev); }
+      flatCache.set(key, flat);
+    }
+    const { paths, texts } = flat;
+    // only what lies in the plot area is printed (window / frame plots)
+    const pad = Math.max(o.area.x2 - o.area.x1, o.area.y2 - o.area.y1) * 1e-6;
+    const clip = { x1: o.area.x1 - pad, y1: o.area.y1 - pad, x2: o.area.x2 + pad, y2: o.area.y2 + pad };
+    const X = (p: Pt) => ox + (p.x - o.area.x1) * s;
+    const Y = (p: Pt) => ph - (oy + (p.y - o.area.y1) * s);
+    doc.setLineCap('round');
+    doc.setLineJoin('round');
+    doc.setLineWidth(o.lineWidth);
+    const inside = (p: Pt) => p.x >= clip.x1 && p.x <= clip.x2 && p.y >= clip.y1 && p.y <= clip.y2;
+    for (const path of paths) {
+      if (path.pts.length < 2) continue;
+      let pieces: { pts: Pt[]; closed: boolean }[];
+      if (path.pts.every(inside)) pieces = [{ pts: path.pts, closed: path.closed }];
+      else if (path.fill) { const poly = clipPoly(path.pts, clip); pieces = poly.length >= 3 ? [{ pts: poly, closed: true }] : []; }
+      else pieces = clipPolyline(path.closed ? [...path.pts, path.pts[0]] : path.pts, clip).map(pts => ({ pts, closed: false }));
+      if (!pieces.length) continue;
+      const [r, g, b] = rgb(path.color, o.mono, o.style);
+      doc.setDrawColor(r, g, b);
+      doc.setFillColor(r, g, b);
+      if (path.white) doc.setFillColor(255, 255, 255);
+      if (path.dash) doc.setLineDashPattern(path.dash.map(v => Math.max(v * s, 0.1)), 0);
+      else doc.setLineDashPattern([], 0);
+      for (const pc of pieces) {
+        if (pc.pts.length < 2) continue;
+        const start = pc.pts[0];
+        const segs: [number, number][] = [];
+        for (let i = 1; i < pc.pts.length; i++) segs.push([X(pc.pts[i]) - X(pc.pts[i - 1]), Y(pc.pts[i]) - Y(pc.pts[i - 1])]);
+        doc.lines(segs, X(start), Y(start), [1, 1], path.fill ? 'F' : 'S', pc.closed);
+      }
+    }
+    const shown = texts.filter(t => inside(t.p));
+    if (shown.length) {
+      if (!fontReady) {
+        doc.addFileToVFS('NanumGothic.ttf', await loadFont(fontUrl));
+        doc.addFont('NanumGothic.ttf', 'NanumGothic', 'normal');
+        fontReady = true;
+      }
+      doc.setFont('NanumGothic', 'normal');
+      for (const t of shown) {
+        const hmm = t.h * s;
+        if (hmm < 0.3) continue;
+        const [r, g, b] = rgb(t.color, o.mono, o.style);
+        doc.setTextColor(r, g, b);
+        // cap height of NanumGothic ~ 0.72 em
+        doc.setFontSize((hmm / 0.72) / 0.352778);
+        const deg = (t.rot * 180) / Math.PI;
+        const wf = t.wf ?? 1;
+        const w = doc.getTextWidth(t.text) * wf;
+        const shift = t.align === 1 ? -w / 2 : t.align === 2 ? -w : 0;
+        const x = X(t.p) + shift * Math.cos(t.rot), y = Y(t.p) - shift * Math.sin(t.rot);
+        doc.text(t.text, x, y, { angle: deg, baseline: 'alphabetic', ...(wf !== 1 ? { horizontalScale: wf } : {}) });
+      }
     }
   }
+  if (!doc) throw new Error('출력할 장이 없습니다.');
   return new Uint8Array(doc.output('arraybuffer'));
+}
+
+// ---------------- frames (도곽) for window / batch plots ----------------
+export interface Frame { box: Box; paper: string; landscape: boolean; scale: number }
+const STD_SCALES = [1, 2, 2.5, 5, 10, 20, 25, 30, 40, 50, 60, 75, 100, 150, 200, 250, 300, 400, 500, 1000];
+/** Paper whose proportions match a box (ISO A series or Letter), with the drawing scale that makes the box fill it. */
+export function paperForBox(b: Box): { paper: string; landscape: boolean; scale: number } | null {
+  const w = b.x2 - b.x1, h = b.y2 - b.y1;
+  if (w <= 0 || h <= 0) return null;
+  const landscape = w >= h;
+  const r = Math.max(w, h) / Math.min(w, h);
+  let best: { paper: string; scale: number; err: number } | null = null;
+  for (const [name, [a, c]] of Object.entries(PAPERS)) {
+    const pr = Math.max(a, c) / Math.min(a, c);
+    if (Math.abs(r - pr) / pr > 0.06) continue;
+    const k = Math.max(w, h) / Math.max(a, c); // drawing units per paper mm
+    const std = STD_SCALES.reduce((x, y) => (Math.abs(Math.log(y / k)) < Math.abs(Math.log(x / k)) ? y : x));
+    const err = Math.abs(Math.log(std / k));
+    if (!best || err < best.err) best = { paper: name, scale: std, err };
+  }
+  return best && best.err < 0.12 ? { paper: best.paper, landscape, scale: best.scale } : null;
+}
+
+/** Find drawing frames (도곽): paper-proportioned rectangles and title-block inserts, outermost only, in reading order. */
+export function findFrames(d: Drawing): Frame[] {
+  const cands: Box[] = [];
+  const ext = extents(d);
+  const minSize = Math.max(ext.x2 - ext.x1, ext.y2 - ext.y1) * 0.05;
+  for (const e of d.ents) {
+    if (!d.isVisible(e)) continue;
+    let b: Box | null = null;
+    if (e.type === 'poly' && e.closed && e.pts.length === 4 && e.bulges.every(v => !v)) {
+      const xs = e.pts.map(p => p.x), ys = e.pts.map(p => p.y);
+      const axis = e.pts.every((p, i) => { const q = e.pts[(i + 1) % 4]; return Math.abs(p.x - q.x) < 1e-6 || Math.abs(p.y - q.y) < 1e-6; });
+      if (axis) b = { x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys) };
+    } else if (e.type === 'insert' && /TITLE|FRAME|BORDER|도곽|표제|EZ_TB/i.test(e.name)) {
+      const eb = entBox(d, e); if (boxValid(eb)) b = eb;
+    }
+    if (!b || Math.max(b.x2 - b.x1, b.y2 - b.y1) < minSize) continue;
+    if (!paperForBox(b)) continue;
+    cands.push(b);
+  }
+  // DRAWFRAME groups: the outer rectangle of a group is already a closed poly; keep outermost boxes only
+  const contains = (a: Box, b: Box) => a !== b && a.x1 <= b.x1 + 1e-6 && a.y1 <= b.y1 + 1e-6 && a.x2 >= b.x2 - 1e-6 && a.y2 >= b.y2 - 1e-6;
+  const outer = cands.filter((b, i) => !cands.some((a, j) => j !== i && contains(a, b) && !(contains(b, a))) && cands.findIndex(c => c.x1 === b.x1 && c.y1 === b.y1 && c.x2 === b.x2 && c.y2 === b.y2) === i);
+  // reading order: rows top to bottom, then left to right
+  const rowTol = Math.max(...outer.map(b => b.y2 - b.y1), 1) * 0.5;
+  outer.sort((a, b) => (Math.abs(a.y2 - b.y2) > rowTol ? b.y2 - a.y2 : a.x1 - b.x1));
+  return outer.map(box => ({ box, ...paperForBox(box)! }));
 }

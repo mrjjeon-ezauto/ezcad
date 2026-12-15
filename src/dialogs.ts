@@ -23,36 +23,56 @@ export function modal(html: string, width = 460, onClose?: () => void): { box: H
 }
 
 export interface PlotDialogResult {
-  action: 'pdf' | 'print';
-  paper: string; landscape: boolean; area: 'extents' | 'display' | 'window';
+  /** pdf = save a PDF file, print = send to `printer`, open = open in the system PDF viewer, preview = show a preview first */
+  action: 'pdf' | 'print' | 'open' | 'preview';
+  printer: string; copies: number;
+  paper: string; landscape: boolean; area: 'extents' | 'display' | 'window' | 'frame' | 'multi' | 'frames';
   scale: 'fit' | number; mono: boolean; lineWidth: number; center: boolean;
+  style: 'mono' | 'color' | 'gray'; offset: [number, number];
 }
 
 const PLOT_KEY = 'ezcad.plot';
 
-export function plotDialog(): Promise<PlotDialogResult | null> {
+export const PRINTER_PDF = '__pdf__', PRINTER_VIEWER = '__viewer__';
+export function plotDialog(printers: { name: string; default: boolean }[], desktop: boolean): Promise<PlotDialogResult | null> {
   const s = JSON.parse(localStorage.getItem(PLOT_KEY) || '{}');
   const paper = s.paper || 'A3';
+  const esc = (t: string) => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+  const lastPrinter: string = s.printer && (s.printer.startsWith('__') || printers.some(p => p.name === s.printer)) ? s.printer : printers.find(p => p.default)?.name ?? PRINTER_PDF;
   const { box, close } = modal(`
     <h3>출력 (PLOT)</h3>
     <div class="form">
+      <label>프린터/플로터<select name="printer">
+        <option value="${PRINTER_PDF}">PDF 파일로 저장 (EZCAD PDF)</option>
+        ${printers.map(p => `<option value="${esc(p.name)}">${esc(p.name)}${p.default ? ' (기본)' : ''}</option>`).join('')}
+        <option value="${PRINTER_VIEWER}">${desktop ? 'PDF 보기 프로그램에서 열어 인쇄' : '브라우저에서 열어 인쇄'}</option>
+      </select></label>
+      ${desktop && !printers.length ? '<p class="hint warn">설치된 프린터를 찾지 못했습니다. 시스템 설정에서 프린터를 추가하거나, 아래 "보기 프로그램에서 열어 인쇄"를 쓰세요.</p>' : ''}
+      <label class="copies">인쇄 매수<input name="copies" type="number" min="1" max="99" value="${s.copies ?? 1}"/></label>
       <label>용지 크기<select name="paper">${Object.keys(PAPERS).map(p => `<option ${p === paper ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
       <label>방향<select name="orient"><option value="L">가로</option><option value="P" ${s.landscape === false ? 'selected' : ''}>세로</option></select></label>
       <label>출력 영역<select name="area">
         <option value="extents">범위 (전체 도면)</option>
         <option value="display" ${s.area === 'display' ? 'selected' : ''}>현재 화면</option>
-        <option value="window" ${s.area === 'window' ? 'selected' : ''}>윈도우 (두 점 지정)</option></select></label>
+        <option value="window" ${s.area === 'window' ? 'selected' : ''}>윈도우 (두 점 지정)</option>
+        <option value="frame" ${s.area === 'frame' ? 'selected' : ''}>도곽 선택 (도곽 안을 클릭)</option>
+        <option value="multi" ${s.area === 'multi' ? 'selected' : ''}>여러 윈도우 (차례로 지정 → 순서대로 출력)</option>
+        <option value="frames" ${s.area === 'frames' ? 'selected' : ''}>도면 안의 모든 도곽 (자동 찾기 → 한 번에 출력)</option></select></label>
       <label>축척<select name="scale">
         <option value="fit">용지에 맞춤</option>
         ${[1, 2, 5, 10, 20, 25, 50, 100, 200].map(n => `<option value="${n}" ${String(s.scale) === String(n) ? 'selected' : ''}>1 : ${n}</option>`).join('')}
         <option value="custom">사용자 (1 : N)</option></select></label>
       <label class="custom-scale" style="display:none">1 : <input name="customScale" type="number" min="0.001" step="any" value="${typeof s.scale === 'number' ? s.scale : 1}"/></label>
       <label>선 두께 (mm)<input name="lw" type="number" min="0.05" max="2" step="0.05" value="${s.lineWidth ?? 0.25}"/></label>
-      <label class="chk"><input name="mono" type="checkbox" ${s.mono === false ? '' : 'checked'}/> 흑백으로 출력 (monochrome)</label>
-      <label class="chk"><input name="center" type="checkbox" ${s.center === false ? '' : 'checked'}/> 용지 가운데에 출력</label>
+      <label>플롯 스타일<select name="style">
+        <option value="mono">흑백 (monochrome.ctb)</option>
+        <option value="color" ${s.style === 'color' ? 'selected' : ''}>컬러 (acad.ctb)</option>
+        <option value="gray" ${s.style === 'gray' ? 'selected' : ''}>회색조 (grayscale.ctb)</option></select></label>
+      <label class="chk"><input name="center" type="checkbox" ${s.center === false ? '' : 'checked'}/> 플롯의 중심 (용지 가운데)</label>
+      <label class="offset">간격띄우기 X / Y (mm)<span class="xy"><input name="offx" type="number" step="any" value="${s.offset?.[0] ?? 0}"/><input name="offy" type="number" step="any" value="${s.offset?.[1] ?? 0}"/></span></label>
       <p class="hint">도면 단위는 mm 기준입니다. 1:1 이면 도면의 100이 용지에서 100mm 입니다.</p>
     </div>
-    <div class="row"><button class="primary" data-a="pdf">PDF로 저장</button><button data-a="print">인쇄</button><button data-a="cancel">취소</button></div>`);
+    <div class="row"><button data-a="preview" class="left">미리보기...</button><button class="primary" data-a="ok">확인</button><button data-a="cancel">취소</button></div>`);
   const q = <T extends HTMLElement>(n: string) => box.querySelector(`[name=${n}]`) as T;
   const scaleSel = q<HTMLSelectElement>('scale');
   if (s.scale === 'fit' || s.scale === undefined) scaleSel.value = 'fit';
@@ -60,6 +80,15 @@ export function plotDialog(): Promise<PlotDialogResult | null> {
   const syncCustom = () => { (box.querySelector('.custom-scale') as HTMLElement).style.display = scaleSel.value === 'custom' ? '' : 'none'; };
   scaleSel.onchange = syncCustom;
   syncCustom();
+  const centerChk = q<HTMLInputElement>('center');
+  const syncOffset = () => { (box.querySelector('.offset') as HTMLElement).style.display = centerChk.checked ? 'none' : ''; };
+  centerChk.onchange = syncOffset;
+  syncOffset();
+  const prSel = q<HTMLSelectElement>('printer');
+  prSel.value = lastPrinter;
+  const syncPrinter = () => { (box.querySelector('.copies') as HTMLElement).style.display = prSel.value.startsWith('__') ? 'none' : ''; };
+  prSel.onchange = syncPrinter;
+  syncPrinter();
   return new Promise(resolve => {
     box.querySelectorAll<HTMLButtonElement>('[data-a]').forEach(b => {
       b.onclick = () => {
@@ -67,13 +96,17 @@ export function plotDialog(): Promise<PlotDialogResult | null> {
         if (a === 'cancel') { close(); resolve(null); return; }
         const sv = scaleSel.value;
         const scale: 'fit' | number = sv === 'fit' ? 'fit' : sv === 'custom' ? Math.max(1e-6, parseFloat(q<HTMLInputElement>('customScale').value) || 1) : parseFloat(sv);
+        const printer = prSel.value;
         const r: PlotDialogResult = {
-          action: a as 'pdf' | 'print',
+          action: a === 'preview' ? 'preview' : printer === PRINTER_PDF ? 'pdf' : printer === PRINTER_VIEWER ? 'open' : 'print',
+          printer, copies: Math.max(1, Math.min(99, parseInt(q<HTMLInputElement>('copies').value) || 1)),
           paper: q<HTMLSelectElement>('paper').value,
           landscape: q<HTMLSelectElement>('orient').value === 'L',
           area: q<HTMLSelectElement>('area').value as PlotDialogResult['area'],
           scale,
-          mono: q<HTMLInputElement>('mono').checked,
+          mono: q<HTMLSelectElement>('style').value === 'mono',
+          style: q<HTMLSelectElement>('style').value as PlotDialogResult['style'],
+          offset: [parseFloat(q<HTMLInputElement>('offx').value) || 0, parseFloat(q<HTMLInputElement>('offy').value) || 0],
           lineWidth: Math.max(0.05, parseFloat(q<HTMLInputElement>('lw').value) || 0.25),
           center: q<HTMLInputElement>('center').checked,
         };
@@ -82,7 +115,7 @@ export function plotDialog(): Promise<PlotDialogResult | null> {
         resolve(r);
       };
     });
-    (box.querySelector('[data-a=pdf]') as HTMLButtonElement).focus();
+    (box.querySelector('[data-a=ok]') as HTMLButtonElement).focus();
   });
 }
 

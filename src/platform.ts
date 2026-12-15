@@ -149,3 +149,20 @@ export async function openWithSystem(name: string, data: Uint8Array) {
   await writeFile(path, data);
   await invoke('open_path', { path });
 }
+
+export interface PrinterInfo { name: string; default: boolean }
+/** Installed system printers (desktop app only). */
+export async function listPrinters(): Promise<PrinterInfo[]> {
+  if (!isTauri || isMobile) return [];
+  const { invoke } = await import('@tauri-apps/api/core');
+  try { return await invoke<PrinterInfo[]>('list_printers'); } catch { return []; }
+}
+/** Send a PDF straight to a printer (desktop app). Throws with the system's message on failure. */
+export async function printPdf(name: string, data: Uint8Array, printer: string, copies: number, media: string): Promise<void> {
+  const { tempDir, join } = await import('@tauri-apps/api/path');
+  const { writeFile } = await import('@tauri-apps/plugin-fs');
+  const { invoke } = await import('@tauri-apps/api/core');
+  const path = await join(await tempDir(), name);
+  await writeFile(path, data);
+  await invoke('print_pdf', { path, printer, copies, media });
+}

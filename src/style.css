@@ -267,3 +267,16 @@ body.rib-hidden #ribbon { height: 0; padding: 0; border: 0; overflow: hidden; }
 .cmdpick { max-height: 50vh; overflow: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 1px; margin-top: 6px; }
 .cmdpick .rbtn.small { width: 100%; }
 .cmdpick small { color: #8592a0; margin-left: 4px; }
+
+/* plot */
+.dlg .row button.left { margin-right: auto; }
+.dlg .hint.warn { color: #e8b33a; }
+.dlg .form .xy { display: flex; gap: 6px; }
+.dlg .form .xy input { margin: 0; }
+.pvdlg .pvwrap { background: #555d66; padding: 12px; display: flex; justify-content: center; align-items: center; border-radius: 4px; min-height: 200px; }
+.pvdlg canvas.pv { background: #fff; box-shadow: 0 4px 18px rgba(0,0,0,.5); }
+.pvdlg .pinfo { color: #8fd0ff; font-weight: 400; font-size: 12px; margin-left: 8px; }
+.pvdlg .pvnav { justify-content: center; align-items: center; }
+.pvdlg .pno { min-width: 70px; text-align: center; }
+.sheetlist { max-height: 40vh; }
+.sheetlist td button { padding: 0 6px; font-size: 10px; }

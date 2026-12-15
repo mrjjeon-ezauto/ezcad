@@ -62,7 +62,7 @@ export const TABS: Tab[] = [
   },
   {
     id: 'output', title: '출력', panels: [
-      { title: '출력', large: ['PLOT'] },
+      { title: '출력', large: ['PLOT', 'PREVIEW', 'PUBLISH'] },
       { title: '변환', large: ['PDFIMPORT'], small: ['SAVEAS'] },
     ],
   },
@@ -106,7 +106,7 @@ export const TABS: Tab[] = [
 ];
 
 /** Items of the application menu (EZCAD ▾). */
-export const APP_MENU = ['NEW', 'OPEN', 'QSAVE', 'SAVEAS', '-', 'PLOT', 'PDFIMPORT', '-', 'CLOSE', 'CLOSEALL', '-', 'ALIASEDIT', 'OPTIONS', 'ABOUT'];
+export const APP_MENU = ['NEW', 'OPEN', 'QSAVE', 'SAVEAS', '-', 'PLOT', 'PREVIEW', 'PUBLISH', 'PDFIMPORT', '-', 'CLOSE', 'CLOSEALL', '-', 'ALIASEDIT', 'OPTIONS', 'ABOUT'];
 /** Quick access toolbar. */
 export const QUICK = ['NEW', 'OPEN', 'QSAVE', 'UNDO', 'REDO', 'PLOT'];
 

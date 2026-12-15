@@ -159,6 +159,105 @@ fn open_path(path: String) -> Result<(), String> {
     r.map(|_| ()).map_err(|e| e.to_string())
 }
 
+
+#[derive(serde::Serialize)]
+struct PrinterInfo {
+    name: String,
+    default: bool,
+}
+
+/// Installed system printers (CUPS on macOS/Linux, Windows printers via PowerShell).
+#[tauri::command]
+fn list_printers() -> Result<Vec<PrinterInfo>, String> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let def = Command::new("lpstat").arg("-d").output().ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+        let def = def.rsplit(':').next().unwrap_or("").trim().to_string();
+        // lpstat -e lists destination names one per line (also works when the language is not English)
+        let out = Command::new("lpstat").arg("-e").output().map_err(|e| format!("lpstat: {}", e))?;
+        let mut v: Vec<PrinterInfo> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .map(|name| PrinterInfo { default: name == def, name })
+            .collect();
+        if v.is_empty() {
+            let out = Command::new("lpstat").arg("-p").output().map_err(|e| format!("lpstat: {}", e))?;
+            for l in String::from_utf8_lossy(&out.stdout).lines() {
+                let mut w = l.split_whitespace();
+                if w.next() == Some("printer") {
+                    if let Some(n) = w.next() {
+                        v.push(PrinterInfo { default: n == def, name: n.to_string() });
+                    }
+                }
+            }
+        }
+        return Ok(v);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let out = hidden(Command::new("powershell").args([
+            "-NoProfile", "-NonInteractive", "-Command",
+            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Printer | ForEach-Object { ($(if ($_.Default) {'*'} else {' '})) + $_.Name }",
+        ]))
+        .output()
+        .map_err(|e| format!("powershell: {}", e))?;
+        let v = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|l| l.len() > 1)
+            .map(|l| PrinterInfo { default: l.starts_with('*'), name: l[1..].trim().to_string() })
+            .collect();
+        return Ok(v);
+    }
+    #[allow(unreachable_code)]
+    Ok(vec![])
+}
+
+/// Send a PDF to a printer. macOS/Linux: CUPS `lp`; Windows: the PDF viewer's "PrintTo" verb.
+#[tauri::command]
+fn print_pdf(path: String, printer: String, copies: u32, media: String) -> Result<String, String> {
+    if !std::path::Path::new(&path).is_file() {
+        return Err(format!("{} 파일이 없습니다.", path));
+    }
+    let copies = copies.clamp(1, 99).to_string();
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let mut c = Command::new("lp");
+        if !printer.is_empty() {
+            c.args(["-d", &printer]);
+        }
+        c.args(["-n", &copies]);
+        if !media.is_empty() {
+            c.args(["-o", &format!("media={}", media)]);
+        }
+        c.args(["-o", "fit-to-page", &path]);
+        let out = c.output().map_err(|e| format!("lp: {}", e))?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = &media;
+        let esc = |s: &str| s.replace('\'', "''");
+        let script = format!(
+            "$ErrorActionPreference='Stop'; for($i=0;$i -lt {}; $i++) {{ Start-Process -FilePath '{}' -Verb PrintTo -ArgumentList '\"{}\"' -WindowStyle Hidden }}",
+            copies, esc(&path), esc(&printer)
+        );
+        let out = hidden(Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]))
+            .output()
+            .map_err(|e| format!("powershell: {}", e))?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        return Ok(String::new());
+    }
+    #[allow(unreachable_code)]
+    Err("이 기기에서는 바로 인쇄를 지원하지 않습니다.".into())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let initial: Vec<String> = std::env::args().skip(1).filter(|a| is_drawing(a)).collect();
@@ -177,7 +276,9 @@ pub fn run() {
             find_oda_converter,
             dxf_to_dwg,
             open_url,
-            open_path
+            open_path,
+            list_printers,
+            print_pdf
         ])
         .build(tauri::generate_context!())
         .expect("error while building EZCAD");

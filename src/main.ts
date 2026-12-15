@@ -8,11 +8,12 @@ import { COMMANDS, findCommand, runCommand, registerCommand, type CmdDef } from 
 import { icon } from './icons';
 import { renderAppBar, renderTabs as renderRibbonTabs, renderRibbon, renderFloats, resetFloats, resetRibbonCustom, highlight, type RibbonHost } from './ribbon';
 import { aciToCss, ACI_NAMES } from './aci';
-import { BYLAYER, Drawing, type ViewportEnt } from './model';
+import { BYLAYER, Drawing, type ViewportEnt, type Entity } from './model';
 import { importBytes, exportDxf } from './io';
-import { plotPdf, extents, type PlotOptions } from './plot';
+import { plotPdf, extents, findFrames, type PlotOptions, type Frame } from './plot';
 import { importPdfPage, pdfPageCount } from './pdfimport';
-import { plotDialog, shortcutDialog } from './dialogs';
+import { plotDialog, shortcutDialog, PRINTER_PDF } from './dialogs';
+import { sheetListDialog, runSheets, type Sheet } from './plotui';
 import { registerClipboardCommands } from './clipboard';
 import { registerMoreCommands } from './commands2';
 import { registerAdvancedCommands } from './commands3';
@@ -27,7 +28,7 @@ import { initShortcuts, keyMap, keyString } from './shortcuts';
 import * as pdfjs from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
-  saveBinary, openWithSystem,
+  saveBinary, listPrinters,
   isTauri, isMobile, openFileDialog, readPath, saveDialog, writeDrawing, findOdaConverter, setWindowTitle, checkForUpdate, openUrl, type DwgVersion,
 } from './platform';
 
@@ -358,39 +359,149 @@ registerCommand({
 });
 
 // ---------------- plot ----------------
-registerCommand({
-  name: 'PLOT', ko: '출력', aliases: ['PRINT'], fn: async () => {
-    const r = await plotDialog();
+async function plotCommand() {
+  const printers = await listPrinters();
+  for (;;) {
+    const r = await plotDialog(printers, isTauri && !isMobile);
     if (!r) return;
-    let area = extents(ed.d);
-    if (ed.d.space) { /* layout: whole sheet at 1:1 */ }
+    const lay = ed.d.layout(ed.d.space);
+    const base = (ed.fileName ?? '도면1').replace(/\.(dwg|dxf|pdf)$/i, '');
+    const style = { mono: r.mono, style: r.style, lineWidth: r.lineWidth } as const;
+    const pageFor = (area: { x1: number; y1: number; x2: number; y2: number }, paper = r.paper, landscape = r.landscape, scale: 'fit' | number = r.scale): PlotOptions =>
+      ({ paper, landscape, area, scale, ...style, margin: 5, center: r.center, offset: r.offset });
+    let sheets: Sheet[] = [];
+    if (lay) {
+      sheets = [{ label: `배치 ${lay.name}`, on: true, page: { d: ed.d, o: { paper: lay.paper, landscape: lay.pw > lay.ph, size: [lay.pw, lay.ph], area: { x1: 0, y1: 0, x2: lay.pw, y2: lay.ph }, scale: 1, ...style, margin: 0, center: false } } }];
+      ed.log(`배치 "${lay.name}" 를 ${lay.paper} (${lay.pw}×${lay.ph}mm) 1:1 로 출력합니다.`);
+    } else if (r.area === 'extents') sheets = [{ label: '범위', on: true, page: { d: ed.d, o: pageFor(extents(ed.d)) } }];
     else if (r.area === 'display') {
       const a = ed.view.toWorld(0, ed.view.h), b = ed.view.toWorld(ed.view.w, 0);
-      area = { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
-    } else if (r.area === 'window') {
-      const a = await ed.getPoint('출력 영역의 첫 번째 구석 지정');
-      if (!a || typeof a === 'string') return;
-      const b = await ed.getPoint('반대 구석 지정', a);
-      if (!b || typeof b === 'string') return;
-      area = { x1: Math.min(a.x, b.x), y1: Math.min(a.y, b.y), x2: Math.max(a.x, b.x), y2: Math.max(a.y, b.y) };
+      sheets = [{ label: '현재 화면', on: true, page: { d: ed.d, o: pageFor({ x1: a.x, y1: a.y, x2: b.x, y2: b.y }) } }];
+    } else if (r.area === 'window' || r.area === 'multi') {
+      const boxes = await pickPlotWindows(r.area === 'multi');
+      if (!boxes.length) return;
+      sheets = boxes.map((bx, i) => ({ label: `윈도우 ${i + 1}`, on: true, page: { d: ed.d, o: pageFor(bx) } }));
+    } else if (r.area === 'frame' || r.area === 'frames') {
+      const frames = findFrames(ed.d);
+      if (!frames.length) { ed.log('도곽(용지 비율의 사각형이나 도곽 블록)을 찾지 못했습니다. 윈도우로 지정하세요.'); continue; }
+      let chosen = frames;
+      if (r.area === 'frame') {
+        const fs = await pickFrames(frames);
+        if (!fs.length) return;
+        chosen = fs;
+      }
+      // frames: paper and scale follow each frame unless the user fixed a scale
+      sheets = chosen.map((f, i) => ({ label: `도곽 ${i + 1}`, on: true, page: { d: ed.d, o: pageFor(f.box, f.paper, f.landscape, r.scale === 'fit' ? 'fit' : r.scale) } }));
     }
-    const lay = ed.d.layout(ed.d.space);
-    const opts: PlotOptions = lay
-      ? { paper: lay.paper, landscape: lay.pw > lay.ph, size: [lay.pw, lay.ph], area: { x1: 0, y1: 0, x2: lay.pw, y2: lay.ph }, scale: 1, mono: r.mono, lineWidth: r.lineWidth, margin: 0, center: false }
-      : { paper: r.paper, landscape: r.landscape, area, scale: r.scale, mono: r.mono, lineWidth: r.lineWidth, margin: 10, center: r.center };
-    if (lay) ed.log(`배치 "${lay.name}" 를 ${lay.paper} (${lay.pw}×${lay.ph}mm) 1:1 로 출력합니다.`);
-    ed.log('PDF 만드는 중...');
-    const pdf = await plotPdf(ed.d, opts, new URL('./fonts/NanumGothic-Regular.ttf', document.baseURI).href);
-    const base = (ed.fileName ?? '도면1').replace(/\.(dwg|dxf|pdf)$/i, '');
-    if (r.action === 'pdf') {
-      const p = await saveBinary(`${base}.pdf`, 'pdf', 'PDF', pdf);
-      if (p) ed.log(`PDF 저장됨: ${p}`);
-    } else {
-      await openWithSystem(`${base}-출력.pdf`, pdf);
-      ed.log('PDF를 열었습니다. 보기 프로그램에서 인쇄(Ctrl+P / ⌘P)를 누르세요.');
+    if (!sheets.length) return;
+    let printer = r.printer, copies = r.copies, preview = r.action === 'preview';
+    if (sheets.length > 1) {
+      const sl = await sheetListDialog(`출력 목록 (${sheets.length}장)`, sheets, printers, '순서는 ▲▼로 바꿀 수 있습니다. 체크한 장만 이 순서대로 출력합니다.');
+      if (!sl) return;
+      sheets = sl.sheets; printer = sl.printer; copies = sl.copies; preview = preview || sl.action === 'preview';
     }
-  },
-});
+    const res = await runSheets(sheets, printer, copies, preview, base, t => ed.log(t));
+    if (res !== 'back') return;
+  }
+}
+
+/** Pick one or several plot windows; earlier windows stay on screen with their numbers. */
+async function pickPlotWindows(multi: boolean) {
+  const boxes: { x1: number; y1: number; x2: number; y2: number }[] = [];
+  const marks = (): Entity[] => boxes.flatMap((b, i) => {
+    const h = Math.max(b.x2 - b.x1, b.y2 - b.y1) * 0.06;
+    return [
+      { id: -1, type: 'poly', layer: '0', color: 3, pts: [{ x: b.x1, y: b.y1 }, { x: b.x2, y: b.y1 }, { x: b.x2, y: b.y2 }, { x: b.x1, y: b.y2 }], bulges: [0, 0, 0, 0], closed: true },
+      { id: -1, type: 'text', layer: '0', color: 3, p: { x: b.x1 + h * 0.4, y: b.y2 - h * 1.3 }, h, rot: 0, text: String(i + 1), align: 0 },
+    ] as Entity[];
+  });
+  for (;;) {
+    const n = boxes.length + 1;
+    const a = await ed.getPoint(multi ? `출력 윈도우 ${n}: 첫 번째 구석 지정 (Enter = 지정 끝, 취소 U)` : '출력 영역의 첫 번째 구석 지정', undefined, () => marks(), multi ? ['끝(E)', '취소(U)'] : undefined);
+    if (a === null) break;
+    if (typeof a === 'string') {
+      const k = a.trim().toUpperCase();
+      if (k === 'U') { boxes.pop(); continue; }
+      break;
+    }
+    const b = await ed.getPoint(multi ? `출력 윈도우 ${n}: 반대 구석 지정` : '반대 구석 지정', a, q => [...marks(),
+      { id: -1, type: 'poly', layer: '0', color: 2, pts: [a, { x: q.x, y: a.y }, q, { x: a.x, y: q.y }], bulges: [0, 0, 0, 0], closed: true } as Entity]);
+    if (!b || typeof b === 'string') break;
+    boxes.push({ x1: Math.min(a.x, b.x), y1: Math.min(a.y, b.y), x2: Math.max(a.x, b.x), y2: Math.max(a.y, b.y) });
+    if (!multi) break;
+    ed.log(`윈도우 ${boxes.length} 지정됨.`);
+  }
+  ed.ov.preview = []; ed.redraw();
+  return boxes;
+}
+
+/** Click inside frames to choose them (several, in click order). */
+async function pickFrames(frames: Frame[]) {
+  const chosen: Frame[] = [];
+  const marks = (): Entity[] => frames.flatMap(f => {
+    const b = f.box, i = chosen.indexOf(f), h = Math.max(b.x2 - b.x1, b.y2 - b.y1) * 0.06;
+    return [
+      { id: -1, type: 'poly', layer: '0', color: i >= 0 ? 3 : 8, pts: [{ x: b.x1, y: b.y1 }, { x: b.x2, y: b.y1 }, { x: b.x2, y: b.y2 }, { x: b.x1, y: b.y2 }], bulges: [0, 0, 0, 0], closed: true },
+      ...(i >= 0 ? [{ id: -1, type: 'text', layer: '0', color: 3, p: { x: b.x1 + h * 0.4, y: b.y2 - h * 1.3 }, h, rot: 0, text: String(i + 1), align: 0 }] : []),
+    ] as Entity[];
+  });
+  for (;;) {
+    const p = await ed.getPoint(`출력할 도곽 안을 클릭 (${chosen.length}개 선택, 순서대로 출력, Enter = 끝, 모두 A)`, undefined, () => marks(), ['모두(A)']);
+    if (p === null) break;
+    if (typeof p === 'string') { if (p.trim().toUpperCase() === 'A') { chosen.splice(0, chosen.length, ...frames); } break; }
+    const hit = frames.filter(f => p.x >= f.box.x1 && p.x <= f.box.x2 && p.y >= f.box.y1 && p.y <= f.box.y2)
+      .sort((a, b) => (a.box.x2 - a.box.x1) - (b.box.x2 - b.box.x1))[0];
+    if (!hit) { ed.log('그 위치에는 도곽이 없습니다.'); continue; }
+    const i = chosen.indexOf(hit);
+    if (i >= 0) chosen.splice(i, 1); else chosen.push(hit);
+  }
+  ed.ov.preview = []; ed.redraw();
+  return chosen;
+}
+
+/** PUBLISH: many sheets at once from every open drawing (frames, model extents, layouts). */
+async function publishCommand() {
+  stashDoc();
+  const printers = await listPrinters();
+  const st = JSON.parse(localStorage.getItem('ezcad.plot') || '{}');
+  const style = { mono: st.style ? st.style === 'mono' : st.mono !== false, style: st.style ?? 'mono', lineWidth: st.lineWidth ?? 0.25 };
+  const sheets: Sheet[] = [];
+  for (const doc of docs) {
+    const d = doc.d, name = doc.fileName ?? '도면';
+    const prev = d.space;
+    d.setSpace(null);
+    try {
+      const frames = findFrames(d);
+      if (frames.length) frames.forEach((f, i) => sheets.push({ label: `${name} · 도곽 ${i + 1}`, on: true, page: { d, space: null, o: { paper: f.paper, landscape: f.landscape, area: f.box, scale: 'fit', ...style, margin: 5, center: true } } }));
+      else if (d.ents.length) sheets.push({ label: `${name} · 모형 범위`, on: true, page: { d, space: null, o: { paper: st.paper ?? 'A3', landscape: st.landscape !== false, area: extents(d), scale: 'fit', ...style, margin: 5, center: true } } });
+    } finally { d.setSpace(prev); }
+    for (const L of d.layouts) {
+      if (!L.ents.length && !(prev === L.name && d.ents.length)) continue;
+      sheets.push({ label: `${name} · 배치 ${L.name}`, on: false, page: { d, space: L.name, o: { paper: L.paper, landscape: L.pw > L.ph, size: [L.pw, L.ph], area: { x1: 0, y1: 0, x2: L.pw, y2: L.ph }, scale: 1, ...style, margin: 0, center: false } } });
+    }
+  }
+  if (!sheets.length) { ed.log('출력할 도면이 없습니다.'); return; }
+  for (;;) {
+    const r = await sheetListDialog(`여러 장 출력 (PUBLISH) - ${sheets.length}장`, sheets, printers, '열린 모든 도면의 도곽(자동으로 찾음), 모형 범위, 배치가 나열됩니다. 체크한 장만 이 순서대로 출력하며, PDF로 저장하면 한 파일에 여러 쪽으로 들어갑니다.');
+    if (!r) return;
+    const res = await runSheets(r.sheets, r.printer, r.copies, r.action === 'preview', '여러장출력', t => ed.log(t));
+    if (res !== 'back') return;
+  }
+}
+
+registerCommand({ name: 'PLOT', ko: '출력', aliases: ['PRINT'], fn: async () => { await plotCommand(); } });
+registerCommand({ name: 'PUBLISH', ko: '여러 장 출력', aliases: ['BATCHPLOT', 'PUB'], fn: async () => { await publishCommand(); } });
+registerCommand({ name: 'PREVIEW', ko: '출력 미리보기', aliases: ['PRE'], fn: async () => {
+  const st = JSON.parse(localStorage.getItem('ezcad.plot') || '{}');
+  const lay = ed.d.layout(ed.d.space);
+  const style = { mono: st.style ? st.style === 'mono' : st.mono !== false, style: st.style ?? 'mono', lineWidth: st.lineWidth ?? 0.25 };
+  const o: PlotOptions = lay ? { paper: lay.paper, landscape: lay.pw > lay.ph, size: [lay.pw, lay.ph], area: { x1: 0, y1: 0, x2: lay.pw, y2: lay.ph }, scale: 1, ...style, margin: 0, center: false }
+    : { paper: st.paper ?? 'A3', landscape: st.landscape !== false, area: extents(ed.d), scale: st.scale ?? 'fit', ...style, margin: 5, center: st.center !== false, offset: st.offset };
+  const printers = await listPrinters();
+  const printer = st.printer ?? printers.find(p => p.default)?.name ?? PRINTER_PDF;
+  const base = (ed.fileName ?? '도면1').replace(/\.(dwg|dxf|pdf)$/i, '');
+  await runSheets([{ label: lay ? `배치 ${lay.name}` : '범위', on: true, page: { d: ed.d, o } }], printer, st.copies ?? 1, true, base, t => ed.log(t));
+} });
 
 // ---------------- shortcuts ----------------
 registerCommand({
