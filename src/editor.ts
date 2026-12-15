@@ -133,7 +133,7 @@ export class Editor {
         break;
       }
       const hit = this.pick(r.p);
-      if (hit) { this.ov.selection.add(hit.id); this.redraw(); continue; }
+      if (hit) { this.selectHit(hit, true); this.redraw(); continue; }
       // start window
       const r2 = await this.ask({ prompt: '반대 구석 지정', pick: true, base: r.p });
       if (r2.kind !== 'point') continue;
@@ -155,6 +155,12 @@ export class Editor {
   }
   lastPick: Pt = { x: 0, y: 0 };
 
+  /** Add (or remove) a picked entity; group members (GROUP, TABLE) come along. */
+  selectHit(hit: Entity, on: boolean) {
+    const ids = hit.grp ? this.d.ents.filter(e => e.grp === hit.grp).map(e => e.id) : [hit.id];
+    for (const id of ids) if (on) this.ov.selection.add(id); else this.ov.selection.delete(id);
+  }
+
   pick(p: Pt): Entity | null {
     const tol = this.view.px(6);
     let best: Entity | null = null, bd = tol;
@@ -172,7 +178,7 @@ export class Editor {
     const crossing = screenB.x < screenA.x;
     const box: Box = { x1: Math.min(a.x, b.x), y1: Math.min(a.y, b.y), x2: Math.max(a.x, b.x), y2: Math.max(a.y, b.y) };
     if (!add) this.ov.selection.clear();
-    for (const e of this.d.ents) if (this.d.isEditable(e) && entInBox(this.d, e, box, crossing)) this.ov.selection.add(e.id);
+    for (const e of this.d.ents) if (this.d.isEditable(e) && entInBox(this.d, e, box, crossing)) this.selectHit(e, true);
     this.ov.window = null;
     this.redraw();
   }
@@ -330,7 +336,7 @@ export class Editor {
     }
     const hit = this.pick(raw);
     if (hit) {
-      if (shift) this.ov.selection.delete(hit.id); else this.ov.selection.add(hit.id);
+      this.selectHit(hit, !shift);
       this.onChange();
       this.redraw();
     } else {

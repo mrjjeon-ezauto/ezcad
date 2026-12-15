@@ -30,7 +30,7 @@ export interface PlotOptions {
   center: boolean;
 }
 
-export interface FlatPath { pts: Pt[]; color: number; closed: boolean; fill: boolean; dash?: number[] }
+export interface FlatPath { pts: Pt[]; color: number; closed: boolean; fill: boolean; dash?: number[]; /** WIPEOUT: filled with paper white, no outline. */ white?: boolean }
 export interface FlatText { p: Pt; h: number; rot: number; text: string; align: 0 | 1 | 2; color: number; mirrored: boolean; wf?: number }
 
 /** Flatten the drawing into world-space polylines and texts (blocks and dimensions expanded). */
@@ -144,7 +144,9 @@ function flattenEnts(d: Drawing, ents: Entity[], M: Mat, paperLt: boolean): { pa
         T(g.textPos, g.h, g.rot, g.text, 1);
         break;
       }
-      case 'fill': for (const l of e.loops) P(l, true, true); break;
+      case 'fill':
+        for (const l of e.loops) { P(l, true, true); if (e.wipe) paths[paths.length - 1].white = true; }
+        break;
     }
   };
   for (const e of ents) if (d.isVisible(e) && e.type !== 'viewport') walk(e, M, 7, 0);
@@ -211,6 +213,7 @@ export async function plotPdf(d: Drawing, o: PlotOptions, fontUrl: string): Prom
     const [r, g, b] = rgb(path.color, o.mono);
     doc.setDrawColor(r, g, b);
     doc.setFillColor(r, g, b);
+    if (path.white) doc.setFillColor(255, 255, 255);
     if (path.dash) doc.setLineDashPattern(path.dash.map(v => Math.max(v * s, 0.1)), 0);
     else doc.setLineDashPattern([], 0);
     const start = path.pts[0];

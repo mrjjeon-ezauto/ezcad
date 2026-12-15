@@ -17,14 +17,15 @@ export interface Tab { id: string; title: string; panels: Panel[] }
 export const TABS: Tab[] = [
   {
     id: 'home', title: '홈', panels: [
-      { title: '그리기', large: ['LINE', 'PLINE', 'CIRCLE', 'ARC'], small: ['RECTANG', 'POLYGON', 'ELLIPSE', 'HATCH', 'SPLINE', 'POINT'], more: ['XLINE', 'RAY', 'DONUT', 'REVCLOUD', 'DIVIDE', 'MEASURE'] },
-      { title: '수정', large: ['MOVE', 'COPY', 'STRETCH'], small: ['ROTATE', 'MIRROR', 'SCALE', 'TRIM', 'EXTEND', 'OFFSET', 'FILLET', 'CHAMFER', 'ARRAY'], more: ['BREAK', 'BREAKATPOINT', 'JOIN', 'EXPLODE', 'LENGTHEN', 'ERASE', 'DRAWORDER'] },
-      { title: '주석', large: ['TEXT', 'DIMLINEAR'], small: ['MTEXT', 'LEADER', 'DIMRADIUS'], more: ['DIMALIGNED', 'DIMDIAMETER', 'DIMANGULAR', 'DIMCONTINUE', 'DIMBASELINE', 'TEXTEDIT'] },
+      { title: '그리기', large: ['LINE', 'PLINE', 'CIRCLE', 'ARC'], small: ['RECTANG', 'POLYGON', 'ELLIPSE', 'HATCH', 'SPLINE', 'POINT'], more: ['XLINE', 'RAY', 'DONUT', 'REVCLOUD', 'DIVIDE', 'MEASURE', 'BOUNDARY', 'WIPEOUT', 'TABLE'] },
+      { title: '수정', large: ['MOVE', 'COPY', 'STRETCH'], small: ['ROTATE', 'MIRROR', 'SCALE', 'TRIM', 'EXTEND', 'OFFSET', 'FILLET', 'CHAMFER', 'ARRAY'], more: ['PEDIT', 'ALIGN', 'OVERKILL', 'BREAK', 'BREAKATPOINT', 'JOIN', 'EXPLODE', 'LENGTHEN', 'ERASE', 'DRAWORDER'] },
+      { title: '주석', large: ['TEXT', 'DIMLINEAR'], small: ['MTEXT', 'LEADER', 'DIMRADIUS'], more: ['DIMALIGNED', 'DIMDIAMETER', 'DIMANGULAR', 'DIMORDINATE', 'QDIM', 'DIMCONTINUE', 'DIMBASELINE', 'TEXTEDIT', 'FIND', 'TABLE'] },
       { title: '도면층', small: ['LAYOFF', 'LAYISO', 'LAYON'], more: ['LAYLCK', 'LAYULK', 'LAYCUR', 'LAYMCUR', 'LAYMCH'] },
       { title: '블록', large: ['INSERT'], small: ['BLOCK', 'ATTEDIT'] },
       { title: '특성', large: ['PROPERTIES', 'MATCHPROP'], small: ['LINETYPE', 'LTSCALE', 'LIST', 'CHPROP'] },
       { title: '클립보드', large: ['PASTECLIP'], small: ['COPYCLIP', 'CUTCLIP', 'COPYBASE'], more: ['PASTEORIG'] },
-      { title: '유틸리티', small: ['DIST', 'AREA', 'ID'], more: ['SELECTALL', 'ZOOM', 'ZOOMEXTENTS', 'PAN'] },
+      { title: '그룹', large: ['GROUP'], small: ['UNGROUP'] },
+      { title: '유틸리티', small: ['DIST', 'AREA', 'QSELECT'], more: ['ID', 'FIND', 'PURGE', 'OVERKILL', 'SELECTALL', 'ZOOM', 'ZOOMEXTENTS', 'PAN'] },
     ],
   },
   {
@@ -38,12 +39,12 @@ export const TABS: Tab[] = [
   },
   {
     id: 'annotate', title: '주석', panels: [
-      { title: '문자', large: ['MTEXT', 'TEXT'], small: ['TEXTEDIT'] },
-      { title: '치수', large: ['DIMLINEAR'], small: ['DIMALIGNED', 'DIMRADIUS', 'DIMDIAMETER', 'DIMANGULAR', 'DIMCONTINUE', 'DIMBASELINE'] },
+      { title: '문자', large: ['MTEXT', 'TEXT'], small: ['TEXTEDIT', 'FIND'] },
+      { title: '치수', large: ['DIMLINEAR', 'QDIM'], small: ['DIMALIGNED', 'DIMRADIUS', 'DIMDIAMETER', 'DIMANGULAR', 'DIMORDINATE', 'DIMCONTINUE'], more: ['DIMBASELINE'] },
       { title: '스타일', large: ['STYLE', 'DIMSTYLE'], small: ['LINETYPE', 'LTSCALE', 'DIMSCALE'] },
       { title: '지시선', large: ['LEADER'] },
-      { title: '마크업', large: ['REVCLOUD', 'HATCH'] },
-      { title: '표 · 도곽', large: ['TITLEBLOCK'], small: ['BOM', 'IOLIST', 'CROSSREF'] },
+      { title: '마크업', large: ['REVCLOUD', 'WIPEOUT'], small: ['HATCH', 'BOUNDARY'] },
+      { title: '표 · 도곽', large: ['TABLE', 'TITLEBLOCK'], small: ['BOM', 'IOLIST', 'CROSSREF'] },
     ],
   },
   {

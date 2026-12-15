@@ -1,6 +1,6 @@
 [package]
 name = "ezcad"
-version = "0.9.0"
+version = "0.10.0"
 description = "EZCAD - 2D CAD for Windows and macOS"
 edition = "2021"
 

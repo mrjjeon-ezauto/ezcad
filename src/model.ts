@@ -14,6 +14,8 @@ interface Base {
   color: Aci;
   /** Linetype name; undefined = ByLayer. */
   lt?: string;
+  /** Group name (GROUP); picking one member selects the whole group. */
+  grp?: string;
 }
 
 export interface LineEnt extends Base { type: 'line'; p1: Pt; p2: Pt }
@@ -51,7 +53,7 @@ export interface DimEnt extends Base {
   style?: string;
 }
 /** Filled triangle/quad (SOLID) or hatch boundary rendered as fill. */
-export interface FillEnt extends Base { type: 'fill'; loops: Pt[][] }
+export interface FillEnt extends Base { type: 'fill'; loops: Pt[][]; /** WIPEOUT: painted with the background colour. */ wipe?: boolean }
 
 /** Layout viewport (paper space): rectangle c±w/2,h/2 on paper showing model space around vc at `scale` paper units per model unit. */
 export interface ViewportEnt extends Base { type: 'viewport'; c: Pt; w: number; h: number; vc: Pt; scale: number; locked?: boolean }

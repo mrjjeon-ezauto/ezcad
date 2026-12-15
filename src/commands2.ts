@@ -12,6 +12,7 @@ import {
 } from './geom';
 import { registerCommand, type CmdDef } from './commands';
 import { fieldsDialog, modal } from './dialogs';
+import { findBoundary } from './commands3';
 
 type Cmd = (ed: Editor) => Promise<void>;
 const base = (ed: Editor) => ({ layer: ed.d.currentLayer, color: ed.d.currentColor, ...(ed.d.currentLt !== 'BYLAYER' ? { lt: ed.d.currentLt } : {}) });
@@ -269,6 +270,7 @@ const HATCH: Cmd = async ed => {
       const A = polyArea(o.pts);
       if (A < bestA) { bestA = A; best = o.pts; }
     }
+    if (!best) { const b = findBoundary(ed.d, r, ed.view); if (b) { best = b; bestA = polyArea(b); } }
     if (!best) { ed.log('닫힌 경계를 찾지 못했습니다. 닫힌 폴리선, 원, 직사각형 안쪽을 누르거나 S로 객체를 고르세요.'); continue; }
     // islands: closed objects fully inside the boundary
     loops.push(best);

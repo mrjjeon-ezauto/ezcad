@@ -15,6 +15,7 @@ import { importPdfPage, pdfPageCount } from './pdfimport';
 import { plotDialog, shortcutDialog } from './dialogs';
 import { registerClipboardCommands } from './clipboard';
 import { registerMoreCommands } from './commands2';
+import { registerAdvancedCommands } from './commands3';
 import { PropertiesPalette, hitGrip, gripEdit } from './properties';
 import { registerElectricalCommands, buildPalette, insertSymbol, editAttributes, insertAt } from './elecmds';
 import { initShortcuts, keyMap, keyString } from './shortcuts';
@@ -889,6 +890,7 @@ $('#verstatus').textContent = `EZCAD v${VERSION}${isTauri ? '' : ' (웹 미리�
 applyLayout();
 registerClipboardCommands();
 registerMoreCommands();
+registerAdvancedCommands();
 registerStyleCommands(() => { refreshLayerUi(); props?.refresh(); });
 registerLayoutCommands({ ed: () => ed, changed: () => ed.onChange() });
 registerXrefCommands({ hostPath: () => currentPath, wasmDir, refresh: () => ed.onChange() });

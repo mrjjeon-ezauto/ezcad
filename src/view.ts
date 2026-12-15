@@ -36,6 +36,8 @@ export class View {
   grid = true;
   gridSpacing = 10;
   bg = '#212830';
+  /** WIPEOUT frames visible (WIPEOUT F). */
+  showWipeFrame = true;
   private ctx: CanvasRenderingContext2D;
   dpr = 1;
 
@@ -263,7 +265,9 @@ export class View {
           loop.forEach((p, i) => { const s = this.toScreen(apply(m, p)); if (i) c.lineTo(s.x, s.y); else c.moveTo(s.x, s.y); });
           c.closePath();
         }
-        if (mode) c.stroke(); else { c.globalAlpha = 0.85; c.fill('evenodd'); c.globalAlpha = 1; }
+        if (mode) c.stroke();
+        else if (e.wipe) { const fs = c.fillStyle; c.fillStyle = this.bg; c.fill('evenodd'); c.fillStyle = fs; if (this.showWipeFrame) c.stroke(); }
+        else { c.globalAlpha = 0.85; c.fill('evenodd'); c.globalAlpha = 1; }
         break;
       }
     }

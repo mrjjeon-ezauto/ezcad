@@ -520,7 +520,7 @@ function writeEnt(w: W, d: Drawing, e: Entity) {
     case 'viewport': break; // written by exportDxf (paper space only)
     case 'fill':
       for (const loop of e.loops) {
-        if (loop.length === 4 || loop.length === 3) {
+        if (!e.wipe && (loop.length === 4 || loop.length === 3)) {
           w.g(0, 'SOLID'); common(); w.pt(loop[0]); w.pt(loop[1], 11); w.pt(loop[3] ?? loop[2], 12); w.pt(loop[2], 13);
         } else writeEnt(w, d, { ...e, type: 'poly', pts: loop, bulges: loop.map(() => 0), closed: true });
       }
