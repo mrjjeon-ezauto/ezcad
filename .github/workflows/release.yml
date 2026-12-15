@@ -53,7 +53,19 @@ jobs:
           B=src-tauri/target/universal-apple-darwin/release/bundle
           mkdir -p out
           cp "$B"/dmg/*.dmg "out/EZCAD_${V}_universal.dmg"
-          tar -czf "out/EZCAD_${V}_universal.app.tar.gz" -C "$B/macos" EZCAD.app
+          # macOS bsdtar in plain ustar format: GNU tar (on some runner images) writes sparse
+          # entries that the Tauri updater cannot unpack, leaving the app without its program.
+          COPYFILE_DISABLE=1 /usr/bin/tar --format ustar -czf "out/EZCAD_${V}_universal.app.tar.gz" -C "$B/macos" EZCAD.app
+          python3 - "out/EZCAD_${V}_universal.app.tar.gz" <<'PY'
+          import sys, tarfile
+          t = tarfile.open(sys.argv[1])
+          names = {m.name: m for m in t.getmembers()}
+          bad = [m.name for m in t.getmembers() if m.issparse() or 'GNUSparse' in m.name]
+          exe = names.get('EZCAD.app/Contents/MacOS/ezcad')
+          assert not bad, f'sparse entries: {bad}'
+          assert exe and exe.isfile() and exe.size > 1_000_000 and exe.mode & 0o111, 'app program missing in update archive'
+          print('update archive OK', exe.size)
+          PY
 
       - name: Build (Windows)
         if: runner.os == 'Windows'
