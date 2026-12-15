@@ -1,0 +1,71 @@
+name: Release installers
+
+# Pushing a tag vX.Y.Z builds the Windows and macOS installers and attaches them to a
+# GitHub release in this (private) repository. The updater files are then signed and
+# published to the public ezcad-releases repository.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            target: universal-apple-darwin
+          - platform: windows-latest
+            target: ''
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target == 'universal-apple-darwin' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - run: npm ci
+      - run: npm test
+
+      - name: Build (macOS universal)
+        if: runner.os == 'macOS'
+        run: |
+          npm run tauri build -- --target universal-apple-darwin --bundles app,dmg
+          V=$(node -p "require('./package.json').version")
+          B=src-tauri/target/universal-apple-darwin/release/bundle
+          mkdir -p out
+          cp "$B"/dmg/*.dmg "out/EZCAD_${V}_universal.dmg"
+          tar -czf "out/EZCAD_${V}_universal.app.tar.gz" -C "$B/macos" EZCAD.app
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          npm run tauri build -- --bundles nsis
+          V=$(node -p "require('./package.json').version")
+          mkdir -p out
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe "out/EZCAD_${V}_x64-setup.exe"
+
+      - name: Attach to release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          case "$TAG" in v*) ;; *) TAG="v$(node -p "require('./package.json').version")";; esac
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "EZCAD $TAG" --notes "" || true
+          gh release upload "$TAG" out/* --clobber

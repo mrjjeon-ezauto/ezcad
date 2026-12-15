@@ -1,32 +1,49 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#1f4f86"/>
-      <stop offset="0.55" stop-color="#143a66"/>
-      <stop offset="1" stop-color="#0b2240"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#2a3a55"/>
+      <stop offset="0.5" stop-color="#172238"/>
+      <stop offset="1" stop-color="#0a101d"/>
     </linearGradient>
-    <radialGradient id="glow" cx="0.3" cy="0.15" r="0.9">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.18"/>
-      <stop offset="0.6" stop-color="#ffffff" stop-opacity="0"/>
+    <radialGradient id="glow" cx="0.28" cy="0.12" r="0.85">
+      <stop offset="0" stop-color="#9cc8ff" stop-opacity="0.22"/>
+      <stop offset="0.55" stop-color="#9cc8ff" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="orange" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ffc24a"/>
-      <stop offset="1" stop-color="#ff8a1f"/>
+    <radialGradient id="vignette" cx="0.5" cy="0.55" r="0.75">
+      <stop offset="0.6" stop-color="#000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0.35"/>
+    </radialGradient>
+    <linearGradient id="stroke" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#c9dcf5"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffc857"/>
+      <stop offset="1" stop-color="#ff7a1a"/>
+    </linearGradient>
+    <linearGradient id="grip" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5cb4ff"/>
+      <stop offset="1" stop-color="#1f7fe6"/>
     </linearGradient>
     <clipPath id="sq"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
-    <pattern id="grid" width="41.2" height="41.2" patternUnits="userSpaceOnUse" x="100" y="100">
-      <path d="M41.2 0V41.2M0 41.2H41.2" stroke="#7fb4ff" stroke-opacity="0.10" stroke-width="2" fill="none"/>
+    <pattern id="grid" width="51.5" height="51.5" patternUnits="userSpaceOnUse" x="100" y="100">
+      <path d="M51.5 0V51.5M0 51.5H51.5" stroke="#8fb8ff" stroke-opacity="0.07" stroke-width="2" fill="none"/>
     </pattern>
     <pattern id="gridMajor" width="206" height="206" patternUnits="userSpaceOnUse" x="100" y="100">
-      <path d="M206 0V206M0 206H206" stroke="#7fb4ff" stroke-opacity="0.20" stroke-width="3" fill="none"/>
+      <path d="M206 0V206M0 206H206" stroke="#8fb8ff" stroke-opacity="0.13" stroke-width="2.5" fill="none"/>
     </pattern>
     <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000" flood-opacity="0.35"/>
+      <feDropShadow dx="0" dy="16" stdDeviation="18" flood-color="#000" flood-opacity="0.4"/>
     </filter>
-    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#000" flood-opacity="0.35"/>
+    <filter id="lift" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+    <filter id="neon" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="14" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
     </filter>
   </defs>
+
   <!-- base squircle -->
   <g filter="url(#shadow)">
     <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
@@ -35,29 +52,31 @@
     <rect x="100" y="100" width="824" height="824" fill="url(#grid)"/>
     <rect x="100" y="100" width="824" height="824" fill="url(#gridMajor)"/>
     <rect x="100" y="100" width="824" height="824" fill="url(#glow)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#vignette)"/>
   </g>
-  <rect x="100" y="100" width="824" height="824" rx="185" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="4"/>
+  <rect x="102" y="102" width="820" height="820" rx="183" fill="none" stroke="#ffffff" stroke-opacity="0.12" stroke-width="3"/>
 
-  <!-- drawing: precise part outline -->
-  <g filter="url(#soft)" fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <!-- plate with chamfer -->
-    <path d="M250 700 V360 L320 290 H600" stroke="#e9f3ff" stroke-width="22"/>
-    <!-- arc + circle hole -->
-    <circle cx="650" cy="590" r="110" stroke="#e9f3ff" stroke-width="22"/>
-    <circle cx="650" cy="590" r="38" stroke="#8fd0ff" stroke-width="14"/>
-    <path d="M250 700 H470" stroke="#e9f3ff" stroke-width="22"/>
-    <!-- center lines -->
-    <path d="M650 450 V730 M510 590 H790" stroke="#8fd0ff" stroke-width="8" stroke-dasharray="40 14 8 14"/>
-    <!-- dimension -->
-    <path d="M250 790 H760" stroke="#ffa733" stroke-width="10"/>
-    <path d="M250 760 V820 M760 760 V820" stroke="#ffa733" stroke-width="10"/>
-    <path d="M250 790 l36 -14 v28 z M760 790 l-36 -14 v28 z" fill="#ffb13a" stroke="#ffb13a" stroke-width="4"/>
+  <!-- faint construction arc + guide -->
+  <g fill="none" stroke="#8fb8ff" stroke-opacity="0.35" stroke-width="5" stroke-dasharray="26 16">
+    <path d="M306 330 A 388 388 0 0 1 718 694"/>
   </g>
-  <!-- crosshair cursor with snap box -->
-  <g filter="url(#soft)" stroke-linecap="round">
-    <path d="M770 220 V420 M670 320 H870" stroke="#ffa733" stroke-width="14"/>
-    <rect x="740" y="290" width="60" height="60" rx="6" fill="none" stroke="#ffa733" stroke-width="12"/>
+
+  <!-- selected Z polyline -->
+  <g filter="url(#lift)" fill="none" stroke="url(#stroke)" stroke-width="44" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M306 330 H718 L306 694 H718"/>
   </g>
-  <!-- EZ mark -->
-  <text x="292" y="520" font-family="Helvetica Neue, Arial, sans-serif" font-weight="800" font-size="190" fill="url(#orange)" letter-spacing="-6" filter="url(#soft)">EZ</text>
+
+  <!-- grips -->
+  <g filter="url(#lift)" stroke="#ffffff" stroke-width="7" fill="url(#grip)">
+    <rect x="276" y="300" width="60" height="60" rx="9"/>
+    <rect x="276" y="664" width="60" height="60" rx="9"/>
+    <rect x="688" y="664" width="60" height="60" rx="9"/>
+    <rect x="482" y="482" width="60" height="60" rx="30"/>
+  </g>
+
+  <!-- crosshair cursor snapping on top-right vertex -->
+  <g filter="url(#neon)" stroke="url(#accent)" stroke-linecap="round" fill="none">
+    <path d="M718 196 V464 M584 330 H852" stroke-width="16"/>
+    <rect x="680" y="292" width="76" height="76" rx="8" stroke-width="13"/>
+  </g>
 </svg>
