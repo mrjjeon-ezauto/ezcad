@@ -1,5 +1,7 @@
 // Platform layer: Tauri desktop (Windows/macOS) or plain browser fallback.
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+/** Android / iOS app (Tauri mobile): no auto-update, no ODA converter, touch input. */
+export const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad/i.test(navigator.userAgent);
 
 export interface OpenedFile { name: string; path: string | null; bytes: Uint8Array }
 
@@ -56,6 +58,12 @@ export async function writeDrawing(path: string, dxf: string, dwgVersion: DwgVer
     URL.revokeObjectURL(a.href);
     return;
   }
+  if (isMobile) {
+    // Android: the save dialog returns a document URI; write through the fs plugin (DXF only)
+    const { writeTextFile } = await import('@tauri-apps/plugin-fs');
+    await writeTextFile(path, dxf);
+    return;
+  }
   const { invoke } = await import('@tauri-apps/api/core');
   if (lower.endsWith('.dxf')) {
     await invoke('write_text_file', { path, contents: dxf });
@@ -65,7 +73,7 @@ export async function writeDrawing(path: string, dxf: string, dwgVersion: DwgVer
 }
 
 export async function findOdaConverter(custom: string | null): Promise<string | null> {
-  if (!isTauri) return null;
+  if (!isTauri || isMobile) return null;
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<string | null>('find_oda_converter', { custom: custom || null });
 }
@@ -80,7 +88,7 @@ export async function setWindowTitle(t: string) {
 }
 
 export async function openUrl(url: string) {
-  if (isTauri) {
+  if (isTauri && !isMobile) {
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke('open_url', { url });
   } else window.open(url, '_blank');
@@ -88,7 +96,7 @@ export async function openUrl(url: string) {
 
 /** Check GitHub releases for a newer version; returns a description or null. */
 export async function checkForUpdate(): Promise<{ version: string; notes: string; install: (onProgress: (pct: number) => void) => Promise<void> } | null> {
-  if (!isTauri) return null;
+  if (!isTauri || isMobile) return null;
   const { check } = await import('@tauri-apps/plugin-updater');
   const upd = await check();
   if (!upd) return null;
@@ -128,6 +136,7 @@ export async function saveBinary(defaultName: string, ext: string, label: string
 
 /** Open data in the system's default viewer (used for printing PDFs). */
 export async function openWithSystem(name: string, data: Uint8Array) {
+  if (isMobile) { await saveBinary(name, 'pdf', 'PDF', data); return; }
   if (!isTauri) {
     const blob = new Blob([data.slice().buffer as ArrayBuffer], { type: 'application/pdf' });
     window.open(URL.createObjectURL(blob), '_blank');

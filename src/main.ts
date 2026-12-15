@@ -16,7 +16,7 @@ import * as pdfjs from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
   saveBinary, openWithSystem,
-  isTauri, openFileDialog, readPath, saveDialog, writeDrawing, findOdaConverter, setWindowTitle, checkForUpdate, openUrl, type DwgVersion,
+  isTauri, isMobile, openFileDialog, readPath, saveDialog, writeDrawing, findOdaConverter, setWindowTitle, checkForUpdate, openUrl, type DwgVersion,
 } from './platform';
 
 declare const __APP_VERSION__: string;
@@ -229,13 +229,14 @@ function wasmDir() { return new URL('./wasm', document.baseURI).href; }
 
 async function save(saveAs: boolean): Promise<boolean> {
   let path = currentPath;
-  const defName = (ed.fileName ?? '도면1.dwg').replace(/\.(dxf|dwg)$/i, '') + '.dwg';
+  const defName = (ed.fileName ?? '도면1.dwg').replace(/\.(dxf|dwg)$/i, '') + (isMobile ? '.dxf' : '.dwg');
   if (!path || saveAs || !isTauri) {
     path = await saveDialog(defName);
     if (!path) return false;
   }
   const dxf = exportDxf(ed.d);
-  if (isTauri && path.toLowerCase().endsWith('.dwg')) {
+  if (isMobile) path = path.replace(/\.dwg$/i, '.dxf');
+  else if (isTauri && path.toLowerCase().endsWith('.dwg')) {
     const oda = await findOdaConverter(appSettings.odaPath || null);
     if (!oda) {
       const r = await dialog('DWG 저장 도구 필요',
@@ -587,6 +588,64 @@ canvas.addEventListener('wheel', ev => {
   ed.mouseMove(ev.clientX - r.left, ev.clientY - r.top);
 }, { passive: false });
 canvas.addEventListener('contextmenu', ev => ev.preventDefault());
+// ---------------- touch (Android / tablets) ----------------
+// one finger: tap = click, drag = pan, long press = Enter; two fingers: pinch zoom + pan
+{
+  let t0: { x: number; y: number; t: number; moved: boolean } | null = null;
+  let pinch: { d: number; cx: number; cy: number } | null = null;
+  let longTimer = 0;
+  const pos = (t: Touch) => { const r = rect(); return { x: t.clientX - r.left, y: t.clientY - r.top }; };
+  canvas.style.touchAction = 'none';
+  canvas.addEventListener('touchstart', ev => {
+    ev.preventDefault();
+    clearTimeout(longTimer);
+    if (ev.touches.length === 1) {
+      const p = pos(ev.touches[0]);
+      t0 = { ...p, t: Date.now(), moved: false };
+      ed.mouseMove(p.x, p.y);
+      longTimer = window.setTimeout(() => {
+        if (t0 && !t0.moved) { t0 = null; if (ed.busy) ed.feedText(''); else submitCmdLine(); }
+      }, 650);
+    } else if (ev.touches.length === 2) {
+      t0 = null;
+      const a = pos(ev.touches[0]), b = pos(ev.touches[1]);
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
+    }
+  }, { passive: false });
+  canvas.addEventListener('touchmove', ev => {
+    ev.preventDefault();
+    if (ev.touches.length === 2 && pinch) {
+      const a = pos(ev.touches[0]), b = pos(ev.touches[1]);
+      const d = Math.hypot(a.x - b.x, a.y - b.y), cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+      ed.view.ox += cx - pinch.cx; ed.view.oy += cy - pinch.cy;
+      if (pinch.d > 0) ed.view.zoomAt(cx, cy, d / pinch.d);
+      pinch = { d, cx, cy };
+      ed.redraw();
+      return;
+    }
+    if (ev.touches.length === 1 && t0) {
+      const p = pos(ev.touches[0]);
+      if (!t0.moved && Math.hypot(p.x - t0.x, p.y - t0.y) > 10) t0.moved = true;
+      if (t0.moved) {
+        clearTimeout(longTimer);
+        if (ed.busy) ed.mouseMove(p.x, p.y); // rubber band while a command waits for a point
+        else { ed.view.ox += p.x - t0.x; ed.view.oy += p.y - t0.y; t0.x = p.x; t0.y = p.y; ed.redraw(); }
+      }
+    }
+  }, { passive: false });
+  canvas.addEventListener('touchend', ev => {
+    ev.preventDefault();
+    clearTimeout(longTimer);
+    if (ev.touches.length < 2) pinch = null;
+    if (t0 && ev.touches.length === 0) {
+      const c = ev.changedTouches[0], r = rect();
+      const x = c.clientX - r.left, y = c.clientY - r.top;
+      if (!t0.moved || ed.busy) { ed.mouseMove(x, y); ed.click(x, y, false); }
+      t0 = null;
+    }
+  }, { passive: false });
+}
+
 // double-click a symbol/block to edit its attributes (tag, spec, ...)
 canvas.addEventListener('dblclick', async ev => {
   if (ed.busy) return;

@@ -137,6 +137,8 @@ fn open_url(url: String) -> Result<(), String> {
     let r = hidden(Command::new("cmd").args(["/C", "start", "", &url])).spawn();
     #[cfg(target_os = "linux")]
     let r = Command::new("xdg-open").arg(&url).spawn();
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    let r: std::io::Result<()> = Err(std::io::Error::other("not supported on this platform"));
     r.map(|_| ()).map_err(|e| e.to_string())
 }
 
@@ -152,17 +154,22 @@ fn open_path(path: String) -> Result<(), String> {
     let r = hidden(Command::new("cmd").args(["/C", "start", "", &path])).spawn();
     #[cfg(target_os = "linux")]
     let r = Command::new("xdg-open").arg(&path).spawn();
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    let r: std::io::Result<()> = Err(std::io::Error::other("not supported on this platform"));
     r.map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let initial: Vec<String> = std::env::args().skip(1).filter(|a| is_drawing(a)).collect();
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_fs::init());
+    #[cfg(desktop)]
+    let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_process::init());
+    let app = builder
         .manage(PendingFiles(Mutex::new(initial)))
         .invoke_handler(tauri::generate_handler![
             take_pending_files,

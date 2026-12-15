@@ -1,0 +1,54 @@
+name: Android APK
+
+# Builds the (unsigned) release Android APK; it is signed outside CI with the EZCAD key, and attaches it to the release vX.Y.Z (same tag as the desktop installers).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - run: npm ci
+
+      - name: Build APK
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          npx tauri android init --ci
+          npx tauri icon src-tauri/icons/icon-source.png
+          npx tauri android build --apk --target aarch64 armv7
+          V=$(node -p "require('./package.json').version")
+          mkdir -p out
+          APK=$(find src-tauri/gen/android/app/build/outputs/apk -name '*release*.apk' | head -1)
+          echo "APK: $APK"
+          cp "$APK" "out/EZCAD_${V}_android-unsigned.apk"
+
+      - name: Attach to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$(node -p "require('./package.json').version")"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "EZCAD $TAG" --notes "" || true
+          gh release upload "$TAG" out/* --clobber
