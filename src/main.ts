@@ -5,7 +5,14 @@ import { aciToCss, ACI_NAMES } from './aci';
 import { BYLAYER, Drawing } from './model';
 import { importBytes, exportDxf } from './io';
 import { fmtNum } from './geom';
+import { plotPdf, extents, type PlotOptions } from './plot';
+import { importPdfPage, pdfPageCount } from './pdfimport';
+import { plotDialog, shortcutDialog } from './dialogs';
+import { initShortcuts, keyMap, keyString } from './shortcuts';
+import * as pdfjs from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
+  saveBinary, openWithSystem,
   isTauri, openFileDialog, readPath, saveDialog, writeDrawing, findOdaConverter, setWindowTitle, checkForUpdate, openUrl, type DwgVersion,
 } from './platform';
 
@@ -108,6 +115,14 @@ function loadDrawing(d: Drawing, name: string | null, path: string | null) {
 }
 
 async function openDrawing(file: { name: string; path: string | null; bytes: Uint8Array }) {
+  if (file.name.toLowerCase().endsWith('.pdf')) {
+    const d = new Drawing();
+    if (!(await importPdfInto(d, file.bytes, file.name))) return;
+    loadDrawing(d, file.name.replace(/\.pdf$/i, '.dwg'), null);
+    ed.dirty = true;
+    ed.onChange();
+    return;
+  }
   const kind = file.name.toLowerCase().endsWith('.dxf') ? 'dxf' : 'dwg';
   ed.log(`열기: ${file.name} ...`);
   try {
@@ -172,6 +187,87 @@ registerCommand({
     if (v && /^ACAD20(18|13|10|07|04|00)$/i.test(v)) { appSettings.dwgVersion = v.toUpperCase() as DwgVersion; persist(); }
   },
 });
+// ---------------- PDF import ----------------
+pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+async function importPdfInto(d: Drawing, bytes: Uint8Array, name: string): Promise<boolean> {
+  try {
+    const n = await pdfPageCount(bytes);
+    let page = 1;
+    if (n > 1) {
+      const r = await dialog('PDF 가져오기', `${name} 은(는) ${n}쪽입니다. 가져올 쪽 번호를 입력하세요.`, ['가져오기', '취소'], '1');
+      if (r.btn !== 0) return false;
+      page = Math.min(n, Math.max(1, parseInt(r.value) || 1));
+    }
+    const res = await importPdfPage(d, bytes, page);
+    ed.log(`PDF ${page}쪽 가져오기: 선 ${res.lines}, 폴리선 ${res.polys}, 채우기 ${res.fills}, 문자 ${res.texts} (도면층 PDF_GEOMETRY, PDF_TEXT, 단위 mm)`);
+    if (res.lines + res.polys + res.fills + res.texts === 0) {
+      await dialog('PDF 가져오기', '가져올 수 있는 선이나 문자가 없습니다. 스캔한 이미지 PDF는 아직 변환할 수 없습니다.', ['확인']);
+    }
+    return true;
+  } catch (e) {
+    await dialog('PDF 가져오기 실패', String((e as Error).message ?? e), ['확인']);
+    return false;
+  }
+}
+
+registerCommand({
+  name: 'PDFIMPORT', ko: 'PDF 가져오기', aliases: ['PDFI'], fn: async () => {
+    const f = await openFileDialog(['pdf'], 'PDF');
+    if (!f) return;
+    ed.d.checkpoint();
+    const before = ed.d.ents.length;
+    if (await importPdfInto(ed.d, f.bytes, f.name)) {
+      ed.ov.selection = new Set(ed.d.ents.slice(before).map(e => e.id));
+      ed.view.zoomExtents(ed.d);
+      ed.modified();
+      ed.redraw();
+    }
+  },
+});
+
+// ---------------- plot ----------------
+registerCommand({
+  name: 'PLOT', ko: '출력', aliases: ['PRINT'], fn: async () => {
+    const r = await plotDialog();
+    if (!r) return;
+    let area = extents(ed.d);
+    if (r.area === 'display') {
+      const a = ed.view.toWorld(0, ed.view.h), b = ed.view.toWorld(ed.view.w, 0);
+      area = { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
+    } else if (r.area === 'window') {
+      const a = await ed.getPoint('출력 영역의 첫 번째 구석 지정');
+      if (!a || typeof a === 'string') return;
+      const b = await ed.getPoint('반대 구석 지정', a);
+      if (!b || typeof b === 'string') return;
+      area = { x1: Math.min(a.x, b.x), y1: Math.min(a.y, b.y), x2: Math.max(a.x, b.x), y2: Math.max(a.y, b.y) };
+    }
+    const opts: PlotOptions = { paper: r.paper, landscape: r.landscape, area, scale: r.scale, mono: r.mono, lineWidth: r.lineWidth, margin: 10, center: r.center };
+    ed.log('PDF 만드는 중...');
+    const pdf = await plotPdf(ed.d, opts, new URL('./fonts/NanumGothic-Regular.ttf', document.baseURI).href);
+    const base = (ed.fileName ?? '도면1').replace(/\.(dwg|dxf|pdf)$/i, '');
+    if (r.action === 'pdf') {
+      const p = await saveBinary(`${base}.pdf`, 'pdf', 'PDF', pdf);
+      if (p) ed.log(`PDF 저장됨: ${p}`);
+    } else {
+      await openWithSystem(`${base}-출력.pdf`, pdf);
+      ed.log('PDF를 열었습니다. 보기 프로그램에서 인쇄(Ctrl+P / ⌘P)를 누르세요.');
+    }
+  },
+});
+
+// ---------------- shortcuts ----------------
+registerCommand({
+  name: 'ALIASEDIT', ko: '단축키 설정', aliases: ['SHORTCUTS', 'CUI'], fn: async () => {
+    shortcutDialog(
+      () => { ed.log('단축키를 저장했습니다.'); buildRibbon(); },
+      text => { saveBinary('ezcad.pgp', 'pgp', 'PGP', new TextEncoder().encode(text)); },
+      async () => { const f = await openFileDialog(['pgp', 'txt'], '단축키 파일'); return f ? new TextDecoder().decode(f.bytes) : null; },
+    );
+  },
+});
+registerCommand({ name: 'SELECTALL', ko: '모두 선택', aliases: [], fn: async () => { for (const e of ed.d.ents) if (ed.d.isEditable(e)) ed.ov.selection.add(e.id); } });
+
 registerCommand({ name: 'ABOUT', ko: '정보', aliases: [], fn: async () => { await dialog('EZCAD', `EZCAD v${VERSION}\n윈도우·맥 공용 2D CAD`, ['확인']); } });
 
 // ---------------- ribbon ----------------
@@ -181,6 +277,7 @@ const GROUPS: { title: string; cmds: string[] }[] = [
   { title: '주석', cmds: ['DIMLINEAR', 'DIMALIGNED'] },
   { title: '블록', cmds: ['BLOCK', 'INSERT'] },
   { title: '유틸리티', cmds: ['DIST', 'ZOOMEXTENTS', 'ZOOM', 'UNDO', 'REDO'] },
+  { title: '출력 · 변환', cmds: ['PLOT', 'PDFIMPORT', 'ALIASEDIT'] },
 ];
 
 function buildRibbon() {
@@ -334,22 +431,20 @@ cmdInput.addEventListener('keydown', ev => {
 
 // keyboard anywhere -> command line (AutoCAD style)
 window.addEventListener('keydown', ev => {
+  if (document.querySelector('.dlg-back')) return;
   if ((ev.target as HTMLElement).tagName === 'INPUT' && ev.target !== cmdInput) return;
-  const mod = ev.ctrlKey || ev.metaKey;
-  if (mod) {
-    const k = ev.key.toLowerCase();
-    const map: Record<string, string> = { z: 'UNDO', y: 'REDO', s: ev.shiftKey ? 'SAVEAS' : 'QSAVE', o: 'OPEN', n: 'NEW' };
-    if (map[k]) { ev.preventDefault(); startCommand(findCommand(map[k])!); }
-    else if (k === 'a') { ev.preventDefault(); for (const e of ed.d.ents) if (ed.d.isEditable(e)) ed.ov.selection.add(e.id); ed.onChange(); ed.redraw(); }
-    return;
+  const ks = keyString(ev);
+  if (ks && keyMap[ks] && !(ks === 'Delete' && (ed.busy || !ed.ov.selection.size))) {
+    const def = findCommand(keyMap[ks]);
+    if (def) { ev.preventDefault(); startCommand(def); return; }
   }
+  if (ev.ctrlKey || ev.metaKey) return;
   switch (ev.key) {
     case 'F3': ev.preventDefault(); toggle('osnap'); return;
     case 'F7': ev.preventDefault(); toggle('grid'); return;
     case 'F8': ev.preventDefault(); toggle('ortho'); return;
     case 'F9': ev.preventDefault(); toggle('gridSnap'); return;
     case 'Escape': cmdInput.value = ''; ed.escape(); return;
-    case 'Delete': if (!ed.busy && ed.ov.selection.size) startCommand(findCommand('ERASE')!); return;
     case 'Enter': case ' ': ev.preventDefault(); submitCmdLine(); return;
   }
   if (ev.key.length === 1 && ev.target !== cmdInput) { cmdInput.focus(); }
@@ -413,7 +508,7 @@ window.addEventListener('dragover', ev => ev.preventDefault());
 window.addEventListener('drop', async ev => {
   ev.preventDefault();
   const f = ev.dataTransfer?.files?.[0];
-  if (!f || !/\.(dwg|dxf)$/i.test(f.name)) return;
+  if (!f || !/\.(dwg|dxf|pdf)$/i.test(f.name)) return;
   if (!(await confirmDiscard())) return;
   await openDrawing({ name: f.name, path: null, bytes: new Uint8Array(await f.arrayBuffer()) });
 });
@@ -423,7 +518,7 @@ function resize() { ed.view.resize(); ed.redraw(); }
 window.addEventListener('resize', resize);
 
 // file buttons
-const fileBtns: [string, string][] = [['NEW', '새로 만들기'], ['OPEN', '열기'], ['QSAVE', '저장'], ['SAVEAS', '다른 이름으로'], ['OPTIONS', '옵션']];
+const fileBtns: [string, string][] = [['NEW', '새로 만들기'], ['OPEN', '열기'], ['QSAVE', '저장'], ['SAVEAS', '다른 이름으로'], ['PLOT', '출력'], ['PDFIMPORT', 'PDF 가져오기'], ['ALIASEDIT', '단축키'], ['OPTIONS', '옵션']];
 for (const [c, label] of fileBtns) {
   const b = document.createElement('button');
   b.textContent = label;
@@ -452,6 +547,7 @@ async function autoUpdate() {
 // ---------------- start ----------------
 $('#ver').textContent = `v${VERSION}`;
 $('#verstatus').textContent = `EZCAD v${VERSION}${isTauri ? '' : ' (웹 미리보기)'}`;
+initShortcuts();
 buildRibbon();
 syncToggles();
 resize();
@@ -480,4 +576,4 @@ async function openPendingFiles() {
 }
 
 // expose for debugging/tests
-(window as unknown as Record<string, unknown>).ezcad = { ed, openDrawing, exportDxf };
+(window as unknown as Record<string, unknown>).ezcad = { ed, openDrawing, exportDxf, plotPdf, extents, importPdfPage, Drawing };

@@ -28,6 +28,9 @@ const I: Record<string, string> = {
   ZOOMEXTENTS: '<circle cx="10" cy="10" r="6"/><path d="M14.5 14.5L21 21M7 10h6M10 7v6"/>',
   ZOOM: '<circle cx="10" cy="10" r="6"/><path d="M14.5 14.5L21 21"/><rect x="7" y="7" width="6" height="6" stroke-dasharray="2 1"/>',
   DIST: '<path d="M3 17h18M3 14v6M21 14v6"/><path d="M6 8h12M6 8l2-2M6 8l2 2M18 8l-2-2M18 8l-2 2"/>',
+  PLOT: '<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="1.5"/><path d="M7 14h10v7H7z"/>',
+  PDFIMPORT: '<path d="M6 2h9l5 5v15H6z"/><path d="M15 2v5h5"/><path d="M9 16h6M12 11v8M9 13l3-3 3 3" />',
+  ALIASEDIT: '<rect x="2" y="6" width="20" height="13" rx="2"/><path d="M6 10h1M10 10h1M14 10h1M18 10h0M6 14h12"/>',
   UNDO: '<path d="M9 7L4 12l5 5"/><path d="M4 12h11a5 5 0 0 1 0 10h-3"/>',
   REDO: '<path d="M15 7l5 5-5 5"/><path d="M20 12H9a5 5 0 0 0 0 10h3"/>',
 };

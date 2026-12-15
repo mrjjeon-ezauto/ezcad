@@ -140,6 +140,21 @@ fn open_url(url: String) -> Result<(), String> {
     r.map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Open a file with the system's default application (e.g. a PDF in Preview / Edge for printing).
+#[tauri::command]
+fn open_path(path: String) -> Result<(), String> {
+    if !std::path::Path::new(&path).is_file() {
+        return Err(format!("{} 파일이 없습니다.", path));
+    }
+    #[cfg(target_os = "macos")]
+    let r = Command::new("open").arg(&path).spawn();
+    #[cfg(target_os = "windows")]
+    let r = hidden(Command::new("cmd").args(["/C", "start", "", &path])).spawn();
+    #[cfg(target_os = "linux")]
+    let r = Command::new("xdg-open").arg(&path).spawn();
+    r.map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let initial: Vec<String> = std::env::args().skip(1).filter(|a| is_drawing(a)).collect();
@@ -154,7 +169,8 @@ pub fn run() {
             write_text_file,
             find_oda_converter,
             dxf_to_dwg,
-            open_url
+            open_url,
+            open_path
         ])
         .build(tauri::generate_context!())
         .expect("error while building EZCAD");

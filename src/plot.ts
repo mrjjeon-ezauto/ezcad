@@ -1,0 +1,160 @@
+// PLOT: vector PDF output of the drawing (paper size, area, scale, monochrome).
+import { jsPDF } from 'jspdf';
+import type { Drawing, Entity, Pt } from './model';
+import {
+  arcPoints, ellipsePoints, polySegs, insertMatrix, apply, matMul, IDENT, type Mat, matScaleFactor, matAngle, matDet,
+  dimGeometry, entBox, emptyBox, boxAdd, boxValid, type Box, TAU, dist,
+} from './geom';
+import { aciToCss } from './aci';
+
+export const PAPERS: Record<string, [number, number]> = {
+  A4: [297, 210], A3: [420, 297], A2: [594, 420], A1: [841, 594], A0: [1189, 841], Letter: [279.4, 215.9],
+};
+
+export interface PlotOptions {
+  paper: keyof typeof PAPERS | string;
+  landscape: boolean;
+  /** world-space area to plot */
+  area: Box;
+  /** 'fit' or drawing units per paper mm divisor, e.g. 1 = 1:1, 50 = 1:50 */
+  scale: 'fit' | number;
+  mono: boolean;
+  /** pen width in mm */
+  lineWidth: number;
+  margin: number;
+  center: boolean;
+}
+
+export interface FlatPath { pts: Pt[]; color: number; closed: boolean; fill: boolean }
+export interface FlatText { p: Pt; h: number; rot: number; text: string; align: 0 | 1 | 2; color: number; mirrored: boolean }
+
+/** Flatten the drawing into world-space polylines and texts (blocks and dimensions expanded). */
+export function flatten(d: Drawing): { paths: FlatPath[]; texts: FlatText[] } {
+  const paths: FlatPath[] = [];
+  const texts: FlatText[] = [];
+  const walk = (e: Entity, m: Mat, parentColor: number, depth: number) => {
+    const color = d.colorOf(e, parentColor);
+    const P = (pts: Pt[], closed = false, fill = false) => paths.push({ pts: pts.map(p => apply(m, p)), color, closed, fill });
+    const T = (p: Pt, h: number, rot: number, text: string, align: 0 | 1 | 2) =>
+      texts.push({ p: apply(m, p), h: h * matScaleFactor(m), rot: rot + matAngle(m), text, align, color, mirrored: matDet(m) < 0 });
+    switch (e.type) {
+      case 'line': P([e.p1, e.p2]); break;
+      case 'circle': P(arcPoints(e.c, e.r, 0, TAU, 128), true); break;
+      case 'arc': P(arcPoints(e.c, e.r, e.a1, e.a2)); break;
+      case 'poly': {
+        const pts: Pt[] = [];
+        for (const s of polySegs(e.pts, e.bulges, e.closed)) {
+          let q = s.kind === 'l' ? [s.p1, s.p2] : arcPoints(s.c, s.r, s.a1, s.a2);
+          if (s.kind === 'a' && dist(q[0], s.p1) > dist(q[0], s.p2)) q = q.reverse();
+          pts.push(...(pts.length ? q.slice(1) : q));
+        }
+        if (pts.length) P(pts);
+        break;
+      }
+      case 'ellipse': P(ellipsePoints(e.c, e.major, e.ratio, e.t1, e.t2)); break;
+      case 'point': P([e.p, { x: e.p.x + 1e-6, y: e.p.y }]); break;
+      case 'text': T(e.p, e.h, e.rot, e.text, e.align); break;
+      case 'insert': {
+        const b = d.blocks.get(e.name);
+        if (!b || depth > 8) break;
+        const mm = matMul(m, insertMatrix(e, b.base));
+        for (const be of b.ents) walk(be, mm, color, depth + 1);
+        break;
+      }
+      case 'dim': {
+        const g = dimGeometry(e);
+        for (const l of g.lines) P(l);
+        for (const a of g.arrows) P(a, true, true);
+        T(g.textPos, e.h, g.rot, g.text, 1);
+        break;
+      }
+      case 'fill': for (const l of e.loops) P(l, true, true); break;
+    }
+  };
+  for (const e of d.ents) if (d.isVisible(e)) walk(e, IDENT, 7, 0);
+  return { paths, texts };
+}
+
+export function extents(d: Drawing): Box {
+  const b = emptyBox();
+  for (const e of d.ents) {
+    if (!d.isVisible(e)) continue;
+    const eb = entBox(d, e);
+    if (boxValid(eb)) { boxAdd(b, { x: eb.x1, y: eb.y1 }); boxAdd(b, { x: eb.x2, y: eb.y2 }); }
+  }
+  return boxValid(b) ? b : { x1: 0, y1: 0, x2: 420, y2: 297 };
+}
+
+function rgb(aci: number, mono: boolean): [number, number, number] {
+  if (mono || aci === 7 || aci === 255) return [0, 0, 0];
+  const css = aciToCss(aci);
+  const n = parseInt(css.slice(1), 16);
+  let r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  // darken very light colors (yellow, cyan) for white paper
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  if (lum > 180) { const f = 180 / lum; r *= f; g *= f; b *= f; }
+  return [Math.round(r), Math.round(g), Math.round(b)];
+}
+
+let fontData: string | null = null;
+async function loadFont(fontUrl: string): Promise<string> {
+  if (fontData) return fontData;
+  const buf = new Uint8Array(await (await fetch(fontUrl)).arrayBuffer());
+  let s = '';
+  for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  fontData = btoa(s);
+  return fontData;
+}
+
+/** Paper size and effective scale (mm per drawing unit). */
+export function plotLayout(o: PlotOptions) {
+  const [a, b] = PAPERS[o.paper] ?? PAPERS.A3;
+  const pw = o.landscape ? Math.max(a, b) : Math.min(a, b);
+  const ph = o.landscape ? Math.min(a, b) : Math.max(a, b);
+  const aw = Math.max(o.area.x2 - o.area.x1, 1e-9), ah = Math.max(o.area.y2 - o.area.y1, 1e-9);
+  const s = o.scale === 'fit' ? Math.min((pw - 2 * o.margin) / aw, (ph - 2 * o.margin) / ah) : 1 / o.scale;
+  const ox = o.center ? (pw - aw * s) / 2 : o.margin;
+  const oy = o.center ? (ph - ah * s) / 2 : o.margin;
+  return { pw, ph, s, ox, oy };
+}
+
+export async function plotPdf(d: Drawing, o: PlotOptions, fontUrl: string): Promise<Uint8Array> {
+  const { pw, ph, s, ox, oy } = plotLayout(o);
+  const doc = new jsPDF({ orientation: o.landscape ? 'landscape' : 'portrait', unit: 'mm', format: [pw, ph], compress: true });
+  const { paths, texts } = flatten(d);
+  const X = (p: Pt) => ox + (p.x - o.area.x1) * s;
+  const Y = (p: Pt) => ph - (oy + (p.y - o.area.y1) * s);
+  doc.setLineCap('round');
+  doc.setLineJoin('round');
+  doc.setLineWidth(o.lineWidth);
+  // clip to the paper's printable area
+  for (const path of paths) {
+    if (path.pts.length < 2) continue;
+    const [r, g, b] = rgb(path.color, o.mono);
+    doc.setDrawColor(r, g, b);
+    doc.setFillColor(r, g, b);
+    const start = path.pts[0];
+    const segs: [number, number][] = [];
+    for (let i = 1; i < path.pts.length; i++) segs.push([X(path.pts[i]) - X(path.pts[i - 1]), Y(path.pts[i]) - Y(path.pts[i - 1])]);
+    doc.lines(segs, X(start), Y(start), [1, 1], path.fill ? 'F' : 'S', path.closed);
+  }
+  if (texts.length) {
+    doc.addFileToVFS('NanumGothic.ttf', await loadFont(fontUrl));
+    doc.addFont('NanumGothic.ttf', 'NanumGothic', 'normal');
+    doc.setFont('NanumGothic', 'normal');
+    for (const t of texts) {
+      const hmm = t.h * s;
+      if (hmm < 0.3) continue;
+      const [r, g, b] = rgb(t.color, o.mono);
+      doc.setTextColor(r, g, b);
+      // cap height of NanumGothic ~ 0.72 em
+      doc.setFontSize((hmm / 0.72) / 0.352778);
+      const deg = (t.rot * 180) / Math.PI;
+      const w = doc.getTextWidth(t.text);
+      const shift = t.align === 1 ? -w / 2 : t.align === 2 ? -w : 0;
+      const x = X(t.p) + shift * Math.cos(t.rot), y = Y(t.p) - shift * Math.sin(t.rot);
+      doc.text(t.text, x, y, { angle: deg, baseline: 'alphabetic' });
+    }
+  }
+  return new Uint8Array(doc.output('arraybuffer'));
+}

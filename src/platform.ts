@@ -3,11 +3,11 @@ export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in
 
 export interface OpenedFile { name: string; path: string | null; bytes: Uint8Array }
 
-export async function openFileDialog(): Promise<OpenedFile | null> {
+export async function openFileDialog(exts = ['dwg', 'dxf', 'pdf'], label = '도면 (DWG, DXF, PDF)'): Promise<OpenedFile | null> {
   if (isTauri) {
     const { open } = await import('@tauri-apps/plugin-dialog');
     const { readFile } = await import('@tauri-apps/plugin-fs');
-    const path = await open({ multiple: false, filters: [{ name: '도면 (DWG, DXF)', extensions: ['dwg', 'dxf', 'DWG', 'DXF'] }] });
+    const path = await open({ multiple: false, filters: [{ name: label, extensions: [...exts, ...exts.map(e => e.toUpperCase())] }] });
     if (!path || Array.isArray(path)) return null;
     const bytes = await readFile(path);
     return { name: path.split(/[\\/]/).pop() || path, path, bytes };
@@ -15,7 +15,7 @@ export async function openFileDialog(): Promise<OpenedFile | null> {
   return new Promise(resolve => {
     const inp = document.createElement('input');
     inp.type = 'file';
-    inp.accept = '.dwg,.dxf';
+    inp.accept = exts.map(e => '.' + e).join(',');
     inp.onchange = async () => {
       const f = inp.files?.[0];
       if (!f) return resolve(null);
@@ -105,4 +105,38 @@ export async function checkForUpdate(): Promise<{ version: string; notes: string
       await relaunch();
     },
   };
+}
+
+/** Save binary data (e.g. a PDF) through a save dialog. Returns the path or null. */
+export async function saveBinary(defaultName: string, ext: string, label: string, data: Uint8Array): Promise<string | null> {
+  if (!isTauri) {
+    const blob = new Blob([data.slice().buffer as ArrayBuffer], { type: ext === 'pdf' ? 'application/pdf' : 'application/octet-stream' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = defaultName;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    return defaultName;
+  }
+  const { save } = await import('@tauri-apps/plugin-dialog');
+  const { writeFile } = await import('@tauri-apps/plugin-fs');
+  const path = await save({ defaultPath: defaultName, filters: [{ name: label, extensions: [ext] }] });
+  if (!path) return null;
+  await writeFile(path, data);
+  return path;
+}
+
+/** Open data in the system's default viewer (used for printing PDFs). */
+export async function openWithSystem(name: string, data: Uint8Array) {
+  if (!isTauri) {
+    const blob = new Blob([data.slice().buffer as ArrayBuffer], { type: 'application/pdf' });
+    window.open(URL.createObjectURL(blob), '_blank');
+    return;
+  }
+  const { tempDir, join } = await import('@tauri-apps/api/path');
+  const { writeFile } = await import('@tauri-apps/plugin-fs');
+  const { invoke } = await import('@tauri-apps/api/core');
+  const path = await join(await tempDir(), name);
+  await writeFile(path, data);
+  await invoke('open_path', { path });
 }
