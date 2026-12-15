@@ -65,8 +65,8 @@ async function place(ed: Editor, what: string, ents: E[], name: string, askRot =
 }
 
 // ---------------- form dialog ----------------
-type Field = { name: string; label: string; value: string; options?: string[]; check?: boolean };
-function form(title: string, fields: Field[], note = ''): Promise<Record<string, string> | null> {
+export type Field = { name: string; label: string; value: string; options?: string[]; check?: boolean };
+export function form(title: string, fields: Field[], note = ''): Promise<Record<string, string> | null> {
   return new Promise(resolve => {
     let done = false;
     const fin = (v: Record<string, string> | null) => { if (!done) { done = true; resolve(v); } };

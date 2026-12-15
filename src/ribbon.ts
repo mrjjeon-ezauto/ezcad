@@ -115,6 +115,8 @@ export interface RibbonHost {
   run: (name: string) => void;
   layerPanel: () => HTMLElement;
   active: () => string | null;
+  /** Called when docked panels change the drawing area size. */
+  layoutChanged?: () => void;
 }
 
 let current = localStorage.getItem('ezcad.ribtab') || 'home';
@@ -182,6 +184,7 @@ export function renderRibbon(h: RibbonHost) {
   rib.innerHTML = '';
   const tab = TABS.find(t => t.id === current) ?? TABS[0];
   for (const p of tab.panels) {
+    if (floats.some(f => f.tab === tab.id && f.title === p.title)) continue;
     const grp = document.createElement('div');
     grp.className = 'rgroup';
     const body = document.createElement('div');
@@ -208,10 +211,96 @@ export function renderRibbon(h: RibbonHost) {
       m.onclick = () => (popup ? closePopup() : showPopup(grp, more, h));
       t.appendChild(m);
     }
+    const tear = document.createElement('button');
+    tear.className = 'rtear';
+    tear.textContent = '⇱';
+    tear.title = '이 그룹을 떠 있는 창으로 떼어내기 (끌어서 왼쪽·오른쪽 가장자리에 붙일 수 있음)';
+    tear.onclick = ev => {
+      const r = grp.getBoundingClientRect();
+      floats.push({ tab: tab.id, title: p.title, mode: 'float', x: Math.round(r.left), y: Math.round(r.bottom + 8), w: 200, h: 0 });
+      saveFloats(); renderRibbon(h); renderFloats(h); void ev;
+    };
+    t.prepend(tear);
     grp.appendChild(t);
     rib.appendChild(grp);
   }
   highlight(h);
+}
+
+// ---------------- floating / docked panels (AutoCAD floating ribbon panels) ----------------
+export interface FloatState { tab: string; title: string; mode: 'float' | 'left' | 'right'; x: number; y: number; w: number; h: number }
+const FLOAT_KEY = 'ezcad.floats';
+let floats: FloatState[] = (() => { try { const v = JSON.parse(localStorage.getItem(FLOAT_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } })();
+const saveFloats = () => localStorage.setItem(FLOAT_KEY, JSON.stringify(floats));
+export function resetFloats(h: RibbonHost) { floats = []; saveFloats(); renderRibbon(h); renderFloats(h); }
+
+export function renderFloats(h: RibbonHost) {
+  document.querySelectorAll('.fpanel').forEach(x => x.remove());
+  const docks = { left: document.querySelector('#dockL') as HTMLElement | null, right: document.querySelector('#dockR') as HTMLElement | null };
+  for (const f of floats) {
+    const tab = TABS.find(t => t.id === f.tab);
+    const p = tab?.panels.find(x => x.title === f.title);
+    if (!tab || !p) continue;
+    const el = document.createElement('div');
+    el.className = `fpanel ${f.mode}`;
+    const head = document.createElement('div');
+    head.className = 'fhead';
+    head.innerHTML = `<span title="${tab.title} 탭">${p.title}</span>`;
+    const btn = (txt: string, title: string, fn: () => void) => {
+      const b = document.createElement('button'); b.textContent = txt; b.title = title;
+      b.onmousedown = ev => ev.stopPropagation();
+      b.onclick = () => { fn(); saveFloats(); renderRibbon(h); renderFloats(h); };
+      head.appendChild(b);
+    };
+    btn('◀', '왼쪽에 붙이기', () => { f.mode = 'left'; });
+    btn('▶', '오른쪽에 붙이기', () => { f.mode = 'right'; });
+    if (f.mode !== 'float') btn('⧉', '떠 있는 창으로', () => { f.mode = 'float'; });
+    btn('✕', '리본으로 되돌리기', () => { floats = floats.filter(x => x !== f); });
+    const body = document.createElement('div');
+    body.className = 'fbody';
+    for (const n of [...(p.large ?? []), ...(p.small ?? []), ...(p.more ?? [])]) if (def(n)) body.appendChild(smallBtn(n, h));
+    el.append(head, body);
+    if (f.mode === 'float' || !docks[f.mode]) {
+      el.style.left = `${Math.max(0, Math.min(f.x, window.innerWidth - 80))}px`;
+      el.style.top = `${Math.max(30, Math.min(f.y, window.innerHeight - 40))}px`;
+      el.style.width = `${f.w}px`;
+      if (f.h) el.style.height = `${f.h}px`;
+      document.body.appendChild(el);
+      new ResizeObserver(() => { if (el.isConnected && el.offsetWidth) { f.w = el.offsetWidth; f.h = el.offsetHeight; saveFloats(); } }).observe(el);
+    } else {
+      el.style.width = `${f.w}px`;
+      docks[f.mode]!.appendChild(el);
+      new ResizeObserver(() => { if (el.isConnected && el.offsetWidth) { f.w = el.offsetWidth; saveFloats(); } }).observe(el);
+    }
+    // drag the title bar: move; drop at the left / right edge of the drawing area to dock
+    head.onmousedown = ev => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      const r = el.getBoundingClientRect();
+      const dx = ev.clientX - r.left, dy = ev.clientY - r.top;
+      if (f.mode !== 'float') { f.mode = 'float'; f.x = r.left; f.y = r.top; saveFloats(); renderFloats(h); h.layoutChanged?.(); }
+      const cur = [...document.querySelectorAll<HTMLElement>('.fpanel')].find(x => x.querySelector('.fhead span')?.textContent === p.title && x.classList.contains('float')) ?? el;
+      const wa = (document.querySelector('#workarea') as HTMLElement).getBoundingClientRect();
+      const hint = document.createElement('div'); hint.className = 'dockhint'; document.body.appendChild(hint);
+      let side: 'left' | 'right' | null = null;
+      const move = (e: MouseEvent) => {
+        f.x = e.clientX - dx; f.y = e.clientY - dy;
+        cur.style.left = `${f.x}px`; cur.style.top = `${f.y}px`;
+        side = e.clientX < wa.left + 40 ? 'left' : e.clientX > wa.right - 40 ? 'right' : null;
+        hint.style.display = side ? 'block' : 'none';
+        if (side) Object.assign(hint.style, { left: `${side === 'left' ? wa.left : wa.right - 60}px`, top: `${wa.top}px`, height: `${wa.height}px` });
+      };
+      const up = () => {
+        window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); hint.remove();
+        if (side) f.mode = side;
+        saveFloats(); renderFloats(h); h.layoutChanged?.();
+      };
+      window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+    };
+  }
+  for (const d of Object.values(docks)) d?.classList.toggle('empty', !d.children.length);
+  highlight(h);
+  h.layoutChanged?.();
 }
 
 export function renderAppBar(h: RibbonHost) {

@@ -18,15 +18,18 @@
       <button id="ribtoggle" title="도구모음 크기 (크게 / 작게 / 숨김)">도구모음 ▾</button>
     </header>
     <nav id="ribbon"></nav>
+    <div id="ribsplit" title="드래그해서 도구모음(아이콘) 크기 조절, 더블클릭하면 기본 크기"></div>
     <div id="doctabs"></div>
     <main id="workarea">
+      <div id="dockL" class="dock empty"></div>
       <div id="canvaswrap"><canvas id="cv" tabindex="0"></canvas></div>
+      <div id="dockR" class="dock empty"></div>
       <aside id="proppanel" class="hidden">
         <div class="panelhead">특성 <button id="propclose" title="닫기 (Ctrl+1)">✕</button></div>
         <div id="propbody"></div>
       </aside>
       <aside id="sympanel" class="hidden">
-        <div class="panelhead">전기 심볼 <button id="symclose" title="닫기">✕</button></div>
+        <div class="panelhead">심볼 (전기·기계) <button id="symclose" title="닫기">✕</button></div>
         <div id="symbody"></div>
       </aside>
       <aside id="layerpanel" class="hidden">

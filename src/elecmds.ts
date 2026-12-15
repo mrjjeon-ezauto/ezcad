@@ -321,7 +321,7 @@ export function buildPalette(el: HTMLElement, onPick: (s: SymbolDef) => void, on
   el.innerHTML = '';
   const tools = document.createElement('div');
   tools.className = 'symtools';
-  for (const [c, label] of [['WIRE', '전선'], ['WIRENO', '선번호'], ['LADDER', '래더'], ['ATTEDIT', '속성편집'], ['BOM', '부품표'], ['IOLIST', 'I/O'], ['CROSSREF', '교차참조'], ['TITLEBLOCK', '도곽']]) {
+  for (const [c, label] of [['WIRE', '전선'], ['WIRENO', '선번호'], ['LADDER', '래더'], ['ATTEDIT', '속성편집'], ['BOM', '부품표'], ['IOLIST', 'I/O'], ['CROSSREF', '교차참조'], ['TITLEBLOCK', '도곽'], ['SYMNEW', '+ 새 심볼'], ['SYMEDIT', '심볼 편집'], ['SYMLIB', '내 심볼']]) {
     const b = document.createElement('button');
     b.textContent = label; b.title = c;
     b.onclick = () => onCmd(c);
@@ -338,7 +338,8 @@ export function buildPalette(el: HTMLElement, onPick: (s: SymbolDef) => void, on
     for (const s of SYMBOLS.filter(x => x.group === g)) {
       const b = document.createElement('button');
       b.className = 'sym';
-      b.title = `${s.ko} (${s.kind})`;
+      b.title = `${s.ko} (${s.kind})${s.custom === 'mod' ? ' - 모양 변경됨' : s.custom === 'new' ? ' - 내 심볼' : ''}`;
+      if (s.custom) b.classList.add('mine', s.custom);
       b.innerHTML = symbolSvg(s) + `<span>${s.ko}</span>`;
       b.onclick = () => onPick(s);
       grid.appendChild(b);

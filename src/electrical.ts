@@ -7,13 +7,16 @@ import { dist, segDist, insertMatrix, apply, arcPoints, TAU } from './geom';
 export interface SymbolDef {
   kind: string;          // block name suffix (EZ_<kind>)
   ko: string;            // display name
-  group: '전원·보호' | '제어' | '출력·부하' | 'PLC' | '계측·부품' | '기타';
+  /** Built-in groups: 전원·보호, 제어, 출력·부하, PLC, 계측·부품, 기타, 기계 …; user symbols may use any name. */
+  group: string;
   prefix: string;        // default tag prefix
   /** Contacts take the tag of an existing coil. */
   contactOf?: boolean;
   ents: Entity[];
   conns: Pt[];
   attdefs?: AttDef[];
+  /** Set for symbols from the user library: 'new' = added by the user, 'mod' = built-in with a changed shape. */
+  custom?: 'new' | 'mod';
 }
 
 const L = (x1: number, y1: number, x2: number, y2: number): Entity => ({ id: 0, type: 'line', layer: '0', color: BYBLOCK, p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
@@ -101,6 +104,19 @@ export const SYMBOLS: SymbolDef[] = [
   { kind: 'OFFPAGE', ko: '연결 표시(다른 도면)', group: '기타', prefix: 'REF', ents: [P([[-3, 0], [3, 0], [5, -2], [3, -4], [-3, -4]], true)], conns: [{ x: -3, y: -2 }], attdefs: [{ tag: 'TAG', prompt: '연결 이름/도면', p: { x: 0, y: -2.9 }, h: 2, align: 1, def: '' }] },
   // 기타
   { kind: 'TERM', ko: '단자', group: '기타', prefix: 'TB', ents: [C(0, -1, 1), L(0, 0, 0, 0)], conns: [{ x: 0, y: 0 }, { x: 0, y: -2 }], attdefs: [{ tag: 'TAG', prompt: '단자번호', p: { x: 1.8, y: -1.8 }, h: 2, align: 0, def: '' }] },
+  // 기계 기호 (static blocks; shapes can be changed with SYMEDIT)
+  { kind: 'M_RA', ko: '표면 거칠기(기본)', group: '기계 기호', prefix: '', ents: [P([[-2.02, 3.5], [0, 0], [4.04, 7], [9, 7]])], conns: [{ x: 0, y: 0 }], attdefs: [{ tag: 'RA', prompt: '거칠기 값', p: { x: 4.6, y: 7.6 }, h: 2.5, align: 0, def: 'Ra 3.2' }] },
+  { kind: 'M_RA_RM', ko: '제거 가공 필요', group: '기계 기호', prefix: '', ents: [P([[-2.02, 3.5], [0, 0], [4.04, 7], [9, 7]]), L(-2.02, 3.5, 2.02, 3.5)], conns: [{ x: 0, y: 0 }], attdefs: [{ tag: 'RA', prompt: '거칠기 값', p: { x: 4.6, y: 7.6 }, h: 2.5, align: 0, def: 'Ra 1.6' }] },
+  { kind: 'M_RA_NO', ko: '제거 가공 금지', group: '기계 기호', prefix: '', ents: [P([[-2.02, 3.5], [0, 0], [4.04, 7], [9, 7]]), C(0, 2.3, 1.15)], conns: [{ x: 0, y: 0 }], attdefs: [{ tag: 'RA', prompt: '거칠기 값', p: { x: 4.6, y: 7.6 }, h: 2.5, align: 0, def: '' }] },
+  { kind: 'M_DATUM', ko: '데이텀 삼각형', group: '기계 기호', prefix: '', ents: [{ id: 0, type: 'fill', layer: '0', color: BYBLOCK, loops: [[{ x: -1.8, y: 0 }, { x: 1.8, y: 0 }, { x: 0, y: 3 }]] }, L(0, 3, 0, 7), R(-2.75, 7, 2.75, 12.5)], conns: [{ x: 0, y: 0 }], attdefs: [{ tag: 'DATUM', prompt: '데이텀 문자', p: { x: 0, y: 8.5 }, h: 3, align: 1, def: 'A' }] },
+  { kind: 'M_CENTER', ko: '중심 표시', group: '기계 기호', prefix: '', ents: [L(-5, 0, -1, 0), L(-0.5, 0, 0.5, 0), L(1, 0, 5, 0), L(0, -5, 0, -1), L(0, -0.5, 0, 0.5), L(0, 1, 0, 5)], conns: [{ x: 0, y: 0 }] },
+  { kind: 'M_PROJ3', ko: '3각법 기호', group: '기계 기호', prefix: '', ents: [P([[-10, -2.5], [-10, 2.5], [-3, 4.5], [-3, -4.5]], true), C(6, 0, 4.5), C(6, 0, 2.5), L(-11.5, 0, 11.5, 0)], conns: [{ x: 0, y: 0 }] },
+  { kind: 'M_PROJ1', ko: '1각법 기호', group: '기계 기호', prefix: '', ents: [P([[3, -2.5], [3, 2.5], [10, 4.5], [10, -4.5]], true), C(-6, 0, 4.5), C(-6, 0, 2.5), L(-11.5, 0, 11.5, 0)], conns: [{ x: 0, y: 0 }] },
+  { kind: 'M_WELD', ko: '필릿 용접', group: '기계 기호', prefix: '', ents: [L(0, 0, 6, 6), { id: 0, type: 'fill', layer: '0', color: BYBLOCK, loops: [[{ x: 0, y: 0 }, { x: 0.35, y: 1.77 }, { x: 1.77, y: 0.35 }]] }, L(6, 6, 22, 6), P([[11, 6], [11, 9], [14, 6]])], conns: [{ x: 0, y: 0 }], attdefs: [{ tag: 'SIZE', prompt: '용접 크기', p: { x: 10.4, y: 6.8 }, h: 2.5, align: 2, def: '6' }] },
+  { kind: 'M_BALLOON', ko: '부품 번호(풍선)', group: '기계 기호', prefix: '', ents: [C(0, 0, 5)], conns: [{ x: 0, y: 0 }], attdefs: [{ tag: 'NO', prompt: '부품 번호', p: { x: 0, y: -1.75 }, h: 3.5, align: 1, def: '1' }] },
+  { kind: 'M_SECT', ko: '단면 화살표', group: '기계 기호', prefix: '', ents: [L(0, 0, 0, -6), L(0, 0, 6, 0), { id: 0, type: 'fill', layer: '0', color: BYBLOCK, loops: [[{ x: 6, y: 0 }, { x: 3.5, y: 0.9 }, { x: 3.5, y: -0.9 }]] }], conns: [{ x: 0, y: 0 }], attdefs: [{ tag: 'NAME', prompt: '단면 이름', p: { x: 3, y: 1.5 }, h: 3.5, align: 1, def: 'A' }] },
+  { kind: 'M_FLOW', ko: '흐름 방향', group: '기계 기호', prefix: '', ents: [L(-8, 0, 4, 0), { id: 0, type: 'fill', layer: '0', color: BYBLOCK, loops: [[{ x: 8, y: 0 }, { x: 3, y: 1.8 }, { x: 3, y: -1.8 }]] }], conns: [{ x: -8, y: 0 }] },
+  { kind: 'M_ROT', ko: '회전 방향', group: '기계 기호', prefix: '', ents: [A(0, 0, 6, 20, 300), { id: 0, type: 'fill', layer: '0', color: BYBLOCK, loops: [[{ x: 5.64, y: 2.05 }, { x: 3.2, y: 4.2 }, { x: 6.9, y: 4.6 }]] }], conns: [{ x: 0, y: 0 }] },
   { kind: 'DOT', ko: '접속점', group: '기타', prefix: '', ents: [DOT(0, 0, 0.6)], conns: [{ x: 0, y: 0 }] },
 ];
 

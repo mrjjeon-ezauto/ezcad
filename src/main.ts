@@ -6,7 +6,7 @@ import { registerStyleCommands, ltOptions } from './stylecmds';
 import { Editor } from './editor';
 import { COMMANDS, findCommand, runCommand, registerCommand, type CmdDef } from './commands';
 import { icon } from './icons';
-import { renderAppBar, renderTabs as renderRibbonTabs, renderRibbon, highlight, type RibbonHost } from './ribbon';
+import { renderAppBar, renderTabs as renderRibbonTabs, renderRibbon, renderFloats, resetFloats, highlight, type RibbonHost } from './ribbon';
 import { aciToCss, ACI_NAMES } from './aci';
 import { BYLAYER, Drawing, type ViewportEnt } from './model';
 import { importBytes, exportDxf } from './io';
@@ -18,6 +18,8 @@ import { registerMoreCommands } from './commands2';
 import { registerAdvancedCommands } from './commands3';
 import { registerSolidCommands, setup3d, refresh3d } from './solid3d';
 import { registerMechanicalCommands } from './mechanical';
+import { initSymbolLibrary, registerSymbolLibraryCommands, symbolPanel } from './symlib';
+import { TABS } from './ribbon';
 import { loadPrefs, optionsDialog, showMenu, closeMenu, type MenuItem } from './options';
 import { PropertiesPalette, hitGrip, gripEdit } from './properties';
 import { registerElectricalCommands, buildPalette, insertSymbol, editAttributes, insertAt } from './elecmds';
@@ -447,8 +449,17 @@ const ribbonHost: RibbonHost = {
   run: name => { const d = findCommand(name); if (d) startCommand(d); },
   layerPanel,
   active: () => ed.cmdName,
+  layoutChanged: () => requestAnimationFrame(resize),
 };
 function buildRibbon() {
+  // symbol library panels (user symbols change at run time)
+  for (const [id, mech] of [['elec', false], ['mech', true]] as const) {
+    const t = TABS.find(x => x.id === id);
+    if (!t) continue;
+    const i = t.panels.findIndex(p => p.title.includes('내 심볼'));
+    const panel = symbolPanel(mech);
+    if (i >= 0) t.panels[i] = panel; else t.panels.splice(mech ? t.panels.length - 1 : 1, 0, panel);
+  }
   renderAppBar(ribbonHost);
   // clicking a tab while the ribbon is hidden shows it again; clicking the active tab hides / shows it (AutoCAD style)
   renderRibbonTabs(ribbonHost, same => {
@@ -456,6 +467,7 @@ function buildRibbon() {
     else if (same) { layout.rib = 'hidden'; applyLayout(); }
   });
   renderRibbon(ribbonHost);
+  renderFloats(ribbonHost);
   refreshLayerUi();
 }
 const highlightRibbon = () => highlight(ribbonHost);
@@ -488,9 +500,12 @@ function toggleSymPanel(force?: boolean) {
   requestAnimationFrame(() => { resize(); });
 }
 $('#symclose').onclick = () => toggleSymPanel(false);
-buildPalette($('#symbody'),
-  s => startCommand({ name: 'SYMBOL', ko: s.ko, aliases: [], fn: e => insertSymbol(e, s) }),
-  name => startCommand(findCommand(name)!));
+function rebuildPalette() {
+  buildPalette($('#symbody'),
+    s => startCommand({ name: 'SYMBOL', ko: s.ko, aliases: [], fn: e => insertSymbol(e, s) }),
+    name => startCommand(findCommand(name)!));
+}
+rebuildPalette();
 
 // ---------------- layers ----------------
 function toggleLayerPanel(force?: boolean) {
@@ -887,8 +902,8 @@ function resize() { ed.view.resize(); ed.redraw(); }
 // Screen space: ribbon size (full / compact / hidden) and command area height (drag splitter, collapse).
 type RibMode = 'full' | 'compact' | 'hidden';
 const LAYOUT_KEY = 'ezcad.layout';
-const layout: { rib: RibMode; cmdh: number; cmdCollapsed: boolean; clean?: { rib: RibMode; cmdCollapsed: boolean } } = {
-  rib: 'full', cmdh: 104, cmdCollapsed: false, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}'),
+const layout: { rib: RibMode; cmdh: number; cmdCollapsed: boolean; clean?: { rib: RibMode; cmdCollapsed: boolean }; ribZoom: number; panelW: Record<string, number> } = {
+  rib: 'full', cmdh: 104, cmdCollapsed: false, ribZoom: 1, panelW: {}, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}'),
 };
 const RIB_LABEL: Record<RibMode, string> = { full: '도구모음 ▾', compact: '도구모음 ▴', hidden: '도구모음 보이기' };
 function applyLayout() {
@@ -897,6 +912,10 @@ function applyLayout() {
   document.body.classList.toggle('cmd-collapsed', layout.cmdCollapsed);
   const h = layout.cmdCollapsed ? 30 : Math.max(48, Math.min(layout.cmdh, Math.round(window.innerHeight * 0.6)));
   $('#app').style.setProperty('--cmdh', `${h}px`);
+  document.documentElement.style.setProperty('--ribzoom', String(layout.ribZoom));
+  for (const [id, w] of Object.entries(layout.panelW)) { const el = document.getElementById(id); if (el) el.style.width = `${w}px`; }
+  const sw = layout.panelW.sympanel ?? 236;
+  $('#sympanel').style.setProperty('--symcols', String(Math.max(2, Math.min(8, Math.round(sw / 80)))));
   $('#ribtoggle').textContent = RIB_LABEL[layout.rib];
   $('#cmdcollapse').textContent = layout.cmdCollapsed ? '▴' : '▾';
   localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
@@ -928,6 +947,42 @@ $('#cmdcollapse').onclick = () => { toggleCmdArea(); canvas.focus(); };
   window.addEventListener('mouseup', () => { if (drag) { drag = null; sp.classList.remove('drag'); canvas.focus(); } });
   sp.addEventListener('dblclick', () => toggleCmdArea());
 }
+// ribbon icon size: drag the line under the ribbon (zoom 60% … 200%)
+{
+  const sp = $('#ribsplit');
+  sp.addEventListener('mousedown', ev => {
+    ev.preventDefault();
+    const y0 = ev.clientY, z0 = layout.ribZoom, h0 = Math.max(30, $('#ribbon').getBoundingClientRect().height);
+    if (layout.rib === 'hidden') { layout.rib = 'full'; applyLayout(); }
+    sp.classList.add('drag');
+    const move = (e: MouseEvent) => {
+      const z = z0 * (h0 + e.clientY - y0) / h0;
+      layout.ribZoom = Math.round(Math.max(0.6, Math.min(2, z)) * 20) / 20;
+      applyLayout();
+    };
+    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); sp.classList.remove('drag'); canvas.focus(); };
+    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+  });
+  sp.addEventListener('dblclick', () => { layout.ribZoom = 1; applyLayout(); });
+}
+// side palettes (symbols, properties, layers, docked panels): drag the inner edge to change the width
+for (const id of ['sympanel', 'proppanel', 'layerpanel']) {
+  const panel = document.getElementById(id)!;
+  const grip = document.createElement('div');
+  grip.className = 'vsplit';
+  grip.title = '드래그해서 폭 조절, 더블클릭하면 기본 폭';
+  panel.appendChild(grip);
+  grip.addEventListener('mousedown', ev => {
+    ev.preventDefault();
+    const x0 = ev.clientX, w0 = panel.getBoundingClientRect().width;
+    grip.classList.add('drag');
+    const move = (e: MouseEvent) => { layout.panelW[id] = Math.round(Math.max(160, Math.min(window.innerWidth * 0.6, w0 + x0 - e.clientX))); applyLayout(); };
+    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); grip.classList.remove('drag'); canvas.focus(); };
+    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+  });
+  grip.addEventListener('dblclick', () => { delete layout.panelW[id]; panel.style.width = ''; applyLayout(); });
+}
+registerCommand({ name: 'RESETUI', ko: '화면 배치 초기화', aliases: ['UIRESET'], fn: async () => { layout.ribZoom = 1; layout.panelW = {}; ['sympanel', 'proppanel', 'layerpanel'].forEach(i => { (document.getElementById(i) as HTMLElement).style.width = ''; }); resetFloats(ribbonHost); applyLayout(); ed.log('도구모음 크기, 팔레트 폭, 떠 있는 창 배치를 기본값으로 되돌렸습니다.'); } });
 registerCommand({ name: 'RIBBON', ko: '도구모음 크기', aliases: [], fn: async () => { cycleRibbon(); } });
 registerCommand({ name: 'COMMANDLINE', ko: '명령 기록 접기/펴기', aliases: [], fn: async () => { toggleCmdArea(); } });
 registerCommand({
@@ -987,6 +1042,15 @@ registerStyleCommands(() => { refreshLayerUi(); props?.refresh(); });
 registerLayoutCommands({ ed: () => ed, changed: () => ed.onChange() });
 registerXrefCommands({ hostPath: () => currentPath, wasmDir, refresh: () => ed.onChange() });
 registerElectricalCommands(() => toggleSymPanel(true));
+registerSymbolLibraryCommands();
+initSymbolLibrary({
+  openDrawing: (d, name) => { const doc = newDoc(d, name, null); docs.push(doc); activate(doc); ed.view.zoomBox({ x1: -15, y1: -20, x2: 25, y2: 15 }); ed.redraw(); },
+  drawings: () => { stashDoc(); return docs.map(x => x.d); },
+  refreshUi: () => { rebuildPalette(); buildRibbon(); },
+  saveText: (name, text) => { void saveBinary(name, 'ezsym', 'EZCAD 심볼', new TextEncoder().encode(text)); },
+  openText: async () => { const f = await openFileDialog(['ezsym', 'json'], 'EZCAD 심볼 (.ezsym)'); return f ? new TextDecoder().decode(f.bytes) : null; },
+});
+rebuildPalette();
 initShortcuts();
 docs.push(newDoc());
 activate(docs[0]);
