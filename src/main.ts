@@ -11,6 +11,7 @@ import { importPdfPage, pdfPageCount } from './pdfimport';
 import { plotDialog, shortcutDialog } from './dialogs';
 import { registerClipboardCommands } from './clipboard';
 import { registerMoreCommands } from './commands2';
+import { PropertiesPalette, hitGrip, gripEdit } from './properties';
 import { registerElectricalCommands, buildPalette, insertSymbol, editAttributes, insertAt } from './elecmds';
 import { initShortcuts, keyMap, keyString } from './shortcuts';
 import * as pdfjs from 'pdfjs-dist';
@@ -87,6 +88,7 @@ ed.onChange = () => {
   $('#selinfo').textContent = n ? `${n}개 선택됨` : '';
   refreshLayerUi();
   highlightRibbon();
+  props?.refresh();
 };
 
 function updateTitle() {
@@ -410,6 +412,26 @@ function buildRibbon() {
   refreshLayerUi();
 }
 const highlightRibbon = () => highlight(ribbonHost);
+
+// ---------------- properties palette + grips ----------------
+// eslint-disable-next-line prefer-const
+let props: PropertiesPalette | undefined;
+props = new PropertiesPalette(ed, $('#propbody'), () => refreshLayerUi());
+function togglePropPanel(force?: boolean) {
+  const p = $('#proppanel');
+  const show = force ?? p.classList.contains('hidden');
+  p.classList.toggle('hidden', !show);
+  requestAnimationFrame(() => { resize(); props?.refresh(true); });
+}
+$('#propclose').onclick = () => togglePropPanel(false);
+registerCommand({ name: 'PROPERTIES', ko: '특성', aliases: ['PR', 'PROPS', 'MO'], fn: async () => { togglePropPanel(); } });
+registerCommand({ name: 'PROPERTIESCLOSE', ko: '특성 닫기', aliases: ['PRCLOSE'], fn: async () => { togglePropPanel(false); } });
+ed.onGripClick = (sx, sy) => {
+  const g = hitGrip(ed, sx, sy);
+  if (!g) return false;
+  startCommand({ name: 'GRIP', ko: '그립 편집', aliases: [], fn: async e => { try { await gripEdit(e, g.p); } finally { e.ov.selection.clear(); } } });
+  return true;
+};
 
 // ---------------- electrical symbol palette ----------------
 function toggleSymPanel(force?: boolean) {

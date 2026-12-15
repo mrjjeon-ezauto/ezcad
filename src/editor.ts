@@ -52,6 +52,8 @@ export class Editor {
   onLog: (s: string) => void = () => {};
   onChange: () => void = () => {};
   onCursor: (p: Pt) => void = () => {};
+  /** Idle click on a grip of the selection: return true when handled (grip editing). */
+  onGripClick: (sx: number, sy: number) => boolean = () => false;
 
   constructor(canvas: HTMLCanvasElement) {
     this.view = new View(canvas);
@@ -226,6 +228,8 @@ export class Editor {
     const raw = this.view.toWorld(sx, sy);
     const { p } = this.resolveCursor(raw);
     if (this.pending) { this.feed({ kind: 'point', p }); return; }
+    // idle: hot grip
+    if (!this.winStart && this.ov.selection.size && this.onGripClick(sx, sy)) return;
     // idle: selection
     if (this.winStart) {
       this.selectWindow(this.winStart, raw, true);

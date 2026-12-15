@@ -98,6 +98,7 @@ const I: Record<string, string> = {
   MEASURE: '<path d="M3 12h18"/><path d="M3 9v6M9 10v4M15 10v4M21 9v6"/>',
   PAN: '<path d="M8 11V5a1.5 1.5 0 0 1 3 0v5M11 10V4a1.5 1.5 0 0 1 3 0v6M14 10V5.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7 6 6 0 0 1-5-3l-2.5-4.5a1.5 1.5 0 0 1 2.6-1.5L8 14V11"/>',
   REGEN: '<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>',
+  PROPERTIES: '<rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M8 8h3M13 8h3M8 12h3M13 12h3M8 16h3M13 16h3"/>',
   PLOT: '<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="1.5"/><path d="M7 14h10v7H7z"/>',
   PDFIMPORT: '<path d="M6 2h9l5 5v15H6z"/><path d="M15 2v5h5"/><path d="M9 16h6M12 11v8M9 13l3-3 3 3" />',
   ALIASEDIT: '<rect x="2" y="6" width="20" height="13" rx="2"/><path d="M6 10h1M10 10h1M14 10h1M18 10h0M6 14h12"/>',

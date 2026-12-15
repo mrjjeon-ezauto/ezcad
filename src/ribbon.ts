@@ -22,7 +22,7 @@ export const TABS: Tab[] = [
       { title: '주석', large: ['TEXT', 'DIMLINEAR'], small: ['MTEXT', 'LEADER', 'DIMRADIUS'], more: ['DIMALIGNED', 'DIMDIAMETER', 'DIMANGULAR', 'DIMCONTINUE', 'DIMBASELINE', 'TEXTEDIT'] },
       { title: '도면층', small: ['LAYOFF', 'LAYISO', 'LAYON'], more: ['LAYLCK', 'LAYULK', 'LAYCUR', 'LAYMCUR', 'LAYMCH'] },
       { title: '블록', large: ['INSERT'], small: ['BLOCK', 'ATTEDIT'] },
-      { title: '특성', large: ['MATCHPROP'], small: ['CHPROP', 'LIST'] },
+      { title: '특성', large: ['PROPERTIES', 'MATCHPROP'], small: ['CHPROP', 'LIST'] },
       { title: '클립보드', large: ['PASTECLIP'], small: ['COPYCLIP', 'CUTCLIP', 'COPYBASE'], more: ['PASTEORIG'] },
       { title: '유틸리티', small: ['DIST', 'AREA', 'ID'], more: ['SELECTALL', 'ZOOM', 'ZOOMEXTENTS', 'PAN'] },
     ],
@@ -61,7 +61,8 @@ export const TABS: Tab[] = [
     id: 'view', title: '보기', panels: [
       { title: '탐색', large: ['ZOOMEXTENTS', 'PAN'], small: ['ZOOM', 'REGEN'] },
       { title: '도면', large: ['NEW'], small: ['NEXTDOC', 'PREVDOC', 'CLOSE'], more: ['CLOSEALL'] },
-      { title: '화면', large: ['CLEANSCREEN'], small: ['RIBBON', 'COMMANDLINE', 'LAYER'], more: ['SYMPALETTE'] },
+      { title: '팔레트', large: ['PROPERTIES', 'LAYER'], small: ['SYMPALETTE'] },
+      { title: '화면', large: ['CLEANSCREEN'], small: ['RIBBON', 'COMMANDLINE'] },
       { title: '조회', large: ['LIST'], small: ['DIST', 'AREA', 'ID'] },
       { title: '도구', large: ['ALIASEDIT', 'OPTIONS'], small: ['HELP', 'ABOUT'] },
     ],

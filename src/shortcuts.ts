@@ -14,7 +14,7 @@ export const DEFAULT_KEYS: Record<string, string> = {
   'Ctrl+N': 'NEW',
   'Ctrl+P': 'PLOT',
   'Ctrl+A': 'SELECTALL',
-  'Ctrl+1': 'CHPROP',
+  'Ctrl+1': 'PROPERTIES',
   'Delete': 'ERASE',
   'Ctrl+C': 'COPYCLIP',
   'Ctrl+X': 'CUTCLIP',
@@ -41,6 +41,7 @@ export function initShortcuts() {
   for (const c of COMMANDS) c.aliases = [...(s.aliases?.[c.name] ?? defaultAliases[c.name] ?? c.aliases)];
   keyMap = { ...(s.keys ?? DEFAULT_KEYS) };
   // keys added in later versions also reach users who saved their own key map earlier
+  if (keyMap['Ctrl+1'] === 'CHPROP') keyMap['Ctrl+1'] = 'PROPERTIES'; // v0.5: Ctrl+1 opens the properties palette like AutoCAD
   if (s.keys) for (const k of ADDED_LATER) if (!(k in keyMap)) keyMap[k] = DEFAULT_KEYS[k];
 }
 
