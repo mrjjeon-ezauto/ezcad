@@ -9,6 +9,7 @@ import {
   dimGeometry, entBox, emptyBox, boxAdd, boxValid, type Box, TAU, dist,
 } from './geom';
 import { aciToCss } from './aci';
+import { planPaths } from './mesh';
 
 export const PAPERS: Record<string, [number, number]> = {
   A4: [297, 210], A3: [420, 297], A2: [594, 420], A1: [841, 594], A0: [1189, 841], Letter: [279.4, 215.9],
@@ -144,6 +145,7 @@ function flattenEnts(d: Drawing, ents: Entity[], M: Mat, paperLt: boolean): { pa
         T(g.textPos, g.h, g.rot, g.text, 1);
         break;
       }
+      case 'solid': for (const l of planPaths(e)) P(l); break;
       case 'fill':
         for (const l of e.loops) { P(l, true, true); if (e.wipe) paths[paths.length - 1].white = true; }
         break;

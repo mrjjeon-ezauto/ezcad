@@ -1,5 +1,6 @@
 // Geometry helpers: vectors, transforms, bounds, hit testing, intersections.
 import type { Pt, Entity, ArcEnt, Drawing, DimEnt } from './model';
+import { planPaths, transformSolid } from './mesh';
 
 export const TAU = Math.PI * 2;
 export const EPS = 1e-9;
@@ -157,6 +158,7 @@ export function transformEnt(e: Entity, m: Mat) {
       break;
     case 'fill': e.loops = e.loops.map(l => l.map(p => apply(m, p))); break;
     case 'viewport': e.c = apply(m, e.c); e.w *= s; e.h *= s; e.scale *= s; break;
+    case 'solid': transformSolid(e, m); break;
   }
 }
 
@@ -203,6 +205,7 @@ export function entPaths(d: Drawing, e: Entity, depth = 0): Pt[][] {
     case 'dim': return dimGeometry(e, d.dimStyle(e.style)).lines;
     case 'fill': return e.loops.map(l => [...l, l[0]]);
     case 'viewport': { const c = vpCorners(e); return [[...c, c[0]]]; }
+    case 'solid': return planPaths(e);
   }
 }
 

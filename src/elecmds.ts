@@ -10,6 +10,7 @@ import {
 } from './electrical';
 import { fieldsDialog } from './dialogs';
 import { saveBinary } from './platform';
+import { planPaths } from './mesh';
 
 const ELEC_KEY = 'ezcad.elec';
 const prefs: { wirePrefix: string; wireStart: number; wireStep: number; wireH: number; lastKind: string } = {
@@ -271,6 +272,7 @@ export function symbolSvg(s: SymbolDef): string {
       case 'arc': path(arcPoints(e.c, e.r, e.a1, e.a2, 16)); break;
       case 'poly': path(e.pts, e.closed); break;
       case 'fill': for (const l of e.loops) path(l, true, true); break;
+      case 'solid': for (const l of planPaths(e)) path(l); break;
       case 'text': add(e.p.x - e.h, e.p.y); add(e.p.x + e.h, e.p.y + e.h);
         out.push(`<text x="${e.p.x}" y="${-e.p.y}" font-size="${e.h * 1.1}" text-anchor="middle" fill="currentColor" stroke="none">${e.text}</text>`); break;
       default: break;

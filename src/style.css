@@ -180,3 +180,14 @@ body.rib-hidden #ribbon { height: 0; padding: 0; border: 0; overflow: hidden; }
 #laytabs .ltab.add { padding: 0 7px; }
 .snapgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 10px; padding: 4px 0 4px 18px; }
 .dlg .form .snapgrid label.chk { display: flex; }
+
+/* 3D view (3DORBIT) */
+.view3d { position: absolute; inset: 0; z-index: 5; background: #212830; }
+.view3d canvas { width: 100%; height: 100%; display: block; cursor: grab; }
+.view3d .v3bar { position: absolute; top: 6px; left: 6px; right: 6px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; pointer-events: none; }
+.view3d .v3bar > * { pointer-events: auto; }
+.view3d .v3bar button, .view3d .v3bar select { background: rgba(30,36,44,.88); color: #dfe6ee; border: 1px solid #3a4552; border-radius: 4px; padding: 3px 8px; font-size: 12px; cursor: pointer; }
+.view3d .v3bar button:hover { border-color: #6aa7ff; }
+.view3d .v3bar button.primary { background: #2f6fd6; border-color: #2f6fd6; color: #fff; }
+.view3d .v3bar .sep { width: 8px; }
+.view3d .v3bar .hint { color: #8794a1; font-size: 11px; margin-left: 8px; background: rgba(30,36,44,.7); padding: 2px 6px; border-radius: 3px; }

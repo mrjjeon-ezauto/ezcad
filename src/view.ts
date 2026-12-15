@@ -4,6 +4,7 @@ import { ltPattern, fontCss, type TextStyle } from './styles';
 import { insertAttrTexts } from './electrical';
 import type { Drawing, Entity, Pt } from './model';
 import { aciToCss } from './aci';
+import { planPaths, bounds } from './mesh';
 import {
   arcPoints, ellipsePoints, polySegs, insertMatrix, apply, matMul, IDENT, type Mat, matScaleFactor, matAngle,
   matDet, dimGeometry, vpCorners, vpMatrix, entBox, emptyBox, boxAdd, boxValid, type Box, TAU, textWidth,
@@ -254,6 +255,9 @@ export class View {
         this.drawText(g.textPos, g.h, g.rot, g.text, 1, m);
         break;
       }
+      case 'solid':
+        for (const p of planPaths(e)) { this.path(p, m); c.stroke(); }
+        break;
       case 'viewport': {
         c.setLineDash([]);
         this.path(vpCorners(e), m, true); c.stroke();
@@ -408,5 +412,6 @@ export function gripPoints(e: Entity): Pt[] {
     case 'dim': return [e.p1, e.p2, e.dp];
     case 'fill': return e.loops.flat().slice(0, 50);
     case 'viewport': return [...vpCorners(e), e.c];
+    case 'solid': { const b = bounds(e.v); return [{ x: (b.min[0] + b.max[0]) / 2, y: (b.min[1] + b.max[1]) / 2 }]; }
   }
 }

@@ -30,7 +30,7 @@ function addGroup(d: Drawing, ents: Entity[], layer: string, color: number): voi
 }
 
 /** Polyline points (arcs sampled) of an entity, for area / divide / hatch. */
-function outline(e: Entity): { pts: Pt[]; closed: boolean } | null {
+export function outline(e: Entity): { pts: Pt[]; closed: boolean } | null {
   switch (e.type) {
     case 'line': return { pts: [e.p1, e.p2], closed: false };
     case 'circle': return { pts: arcPoints(e.c, e.r, 0, TAU, 96).slice(0, -1), closed: true };

@@ -11,7 +11,7 @@ export type Input =
   | { kind: 'text'; text: string }
   | { kind: 'enter' };
 
-interface PointReq {
+export interface PointReq {
   prompt: string;
   base?: Pt;
   preview?: (p: Pt) => Entity[];
@@ -19,6 +19,8 @@ interface PointReq {
   allowEnter?: boolean;
   /** pick mode: no snap/ortho, small pickbox. */
   pick?: boolean;
+  /** Only typed input is expected (no point picking in the drawing). */
+  textOnly?: boolean;
 }
 
 export interface Settings {
@@ -59,6 +61,8 @@ export class Editor {
   onPrompt: (s: string) => void = () => {};
   onLog: (s: string) => void = () => {};
   onChange: () => void = () => {};
+  /** Called before every input request (the 3D view steps aside when a point is needed). */
+  onAsk: (req: PointReq) => void = () => {};
   onCursor: (p: Pt) => void = () => {};
   /** Idle click on a grip of the selection: return true when handled (grip editing). */
   onGripClick: (sx: number, sy: number) => boolean = () => false;
@@ -79,6 +83,7 @@ export class Editor {
   // ---------------- input requests used by commands ----------------
   /** Ask for a point (or keyword / text / Enter). Rejects with Cancel on Esc. */
   ask(req: PointReq): Promise<Input> {
+    this.onAsk(req);
     let prompt = req.prompt;
     if (req.keywords?.length) prompt += ` [${req.keywords.join('/')}]`;
     this.onPrompt(prompt + ':');
@@ -99,7 +104,7 @@ export class Editor {
   async getNumber(prompt: string, def?: number, base?: Pt): Promise<number | null> {
     const p = def !== undefined ? `${prompt} <${def}>` : prompt;
     for (;;) {
-      const r = await this.ask({ prompt: p, base, allowEnter: true });
+      const r = await this.ask({ prompt: p, base, allowEnter: true, textOnly: !base });
       if (r.kind === 'enter') return def ?? null;
       if (r.kind === 'point') {
         if (base) return dist(base, r.p);
@@ -112,7 +117,7 @@ export class Editor {
   }
 
   async getString(prompt: string, def?: string): Promise<string | null> {
-    const r = await this.ask({ prompt: def !== undefined ? `${prompt} <${def}>` : prompt, allowEnter: true });
+    const r = await this.ask({ prompt: def !== undefined ? `${prompt} <${def}>` : prompt, allowEnter: true, textOnly: true });
     if (r.kind === 'text') return r.text;
     if (r.kind === 'enter') return def ?? null;
     return null;

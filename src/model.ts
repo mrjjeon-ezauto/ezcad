@@ -58,8 +58,11 @@ export interface FillEnt extends Base { type: 'fill'; loops: Pt[][]; /** WIPEOUT
 /** Layout viewport (paper space): rectangle c±w/2,h/2 on paper showing model space around vc at `scale` paper units per model unit. */
 export interface ViewportEnt extends Base { type: 'viewport'; c: Pt; w: number; h: number; vc: Pt; scale: number; locked?: boolean }
 
+/** 3D solid as a closed triangle mesh: v = x,y,z,…; f = vertex indices, 3 per triangle. */
+export interface SolidEnt extends Base { type: 'solid'; v: number[]; f: number[]; /** face group per triangle (edges between groups are drawn) */ g?: number[]; kind?: string }
+
 export type Entity =
-  | LineEnt | CircleEnt | ArcEnt | PolyEnt | TextEnt | InsertEnt | PointEnt | EllipseEnt | DimEnt | FillEnt | ViewportEnt;
+  | LineEnt | CircleEnt | ArcEnt | PolyEnt | TextEnt | InsertEnt | PointEnt | EllipseEnt | DimEnt | FillEnt | ViewportEnt | SolidEnt;
 
 /** A paper-space layout (배치) with its own entities and paper size in mm. */
 export interface Layout { name: string; paper: string; pw: number; ph: number; ents: Entity[] }

@@ -1,6 +1,7 @@
 // Object snap (OSNAP): endpoint, midpoint, center, quadrant, intersection, perpendicular, nearest, insertion.
 import type { Drawing, Entity, Pt } from './model';
 import { insertConns } from './electrical';
+import { planPaths } from './mesh';
 import {
   dist, mid, polar, polySegs, arcEnds, entIntersections, entBox, entPrims, add, mul, sub, dot, angleOf, angleOnArc,
   segDist, dimGeometry,
@@ -54,6 +55,7 @@ function keyPoints(e: Entity, d?: Drawing): SnapHit[] {
     case 'ellipse': out.push({ p: e.c, kind: 'cen' }); break;
     case 'dim': { const g = dimGeometry(e, d?.dimStyle(e.style)); out.push({ p: e.p1, kind: 'end' }, { p: e.p2, kind: 'end' }, { p: g.q1, kind: 'end' }, { p: g.q2, kind: 'end' }); break; }
     case 'fill': for (const l of e.loops) for (const p of l) out.push({ p, kind: 'end' }); break;
+    case 'solid': { let n = 0; for (const l of planPaths(e)) for (const p of l) if (n++ < 3000) out.push({ p, kind: 'end' }); break; }
   }
   return out;
 }

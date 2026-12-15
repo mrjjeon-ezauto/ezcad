@@ -7,10 +7,11 @@ import { ACI_NAMES } from './aci';
 import { dist, angleOf, normAng, TAU, arcSweep, fmtNum, polySegs, arcPoints, matTranslate, matRotate, matScale, matMirror, transformEnt, type Mat } from './geom';
 import { gripPoints } from './view';
 import { cloneEnt } from './model';
+import { bounds, applyM4, volume } from './mesh';
 
 const deg = (r: number) => (normAng(r) * 180) / Math.PI;
 const rad = (d: number) => (d * Math.PI) / 180;
-const KIND: Record<string, string> = { viewport: '뷰포트', line: '선', circle: '원', arc: '호', poly: '폴리선', text: '문자', insert: '블록 참조', point: '점', ellipse: '타원', dim: '치수', fill: '채우기' };
+const KIND: Record<string, string> = { viewport: '뷰포트', line: '선', circle: '원', arc: '호', poly: '폴리선', text: '문자', insert: '블록 참조', point: '점', ellipse: '타원', dim: '치수', fill: '채우기', solid: '3D 솔리드' };
 
 interface Row { label: string; get: (e: Entity) => string; set?: (e: Entity, v: string) => void; kind?: 'text' | 'layer' | 'color' | 'bool' | 'choice'; options?: (d: Drawing) => [string, string][]; }
 
@@ -104,6 +105,18 @@ function geometryRows(type: string): Row[] {
       { label: '문자 재지정', kind: 'text', get: e => (e as any).text ?? '', set: (e, v) => { (e as any).text = v || undefined; } },
       { label: '문자 높이', get: e => f((e as any).h), set: (e, v) => { (e as any).h = Math.abs(num(v)); } },
     ];
+    case 'solid': {
+      const B = (e: Entity) => bounds((e as any).v);
+      const shiftZ = (e: Entity, dz: number) => applyM4(e as any, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, dz, 1]);
+      return [
+        { label: '형상', get: e => (e as any).kind ?? '솔리드' },
+        { label: '바닥 높이 Z', get: e => f(B(e).min[2]), set: (e, v) => shiftZ(e, num(v) - B(e).min[2]) },
+        { label: '높이', get: e => f(B(e).max[2] - B(e).min[2]) },
+        { label: '너비 X', get: e => f(B(e).max[0] - B(e).min[0]) },
+        { label: '깊이 Y', get: e => f(B(e).max[1] - B(e).min[1]) },
+        { label: '부피', get: e => f(Math.abs(volume((e as any).v, (e as any).f))) },
+      ];
+    }
     case 'viewport': return [
       { label: '축척 (예 1:50)', get: e => scaleLabel((e as any).scale), set: (e, v) => { const k = parseScale(v); if (!k) throw new Error('축척 예: 1:50'); (e as any).scale = k; } },
       { label: '중심 X', get: e => f((e as any).c.x), set: (e, v) => { (e as any).c = { ...(e as any).c, x: num(v) }; } },
@@ -249,6 +262,7 @@ export function stretchGrip(e: Entity, i: number, p: Pt) {
       e.c = { x: (p.x + o.x) / 2, y: (p.y + o.y) / 2 };
       break;
     }
+    case 'solid': { const g = gripPoints(e)[0]; transformEnt(e, matTranslate(p.x - g.x, p.y - g.y)); break; }
     case 'fill': {
       let k = i;
       for (const l of e.loops) { if (k < l.length) { l[k] = p; break; } k -= l.length; }

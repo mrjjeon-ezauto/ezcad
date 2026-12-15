@@ -69,6 +69,16 @@ export const TABS: Tab[] = [
     ],
   },
   {
+    id: 'solid', title: '3D', panels: [
+      { title: '기본 솔리드', large: ['BOX', 'CYLINDER', 'SPHERE'], small: ['CONE', 'WEDGE', 'TORUS'] },
+      { title: '솔리드 만들기', large: ['EXTRUDE', 'REVOLVE'], small: ['BOUNDARY'] },
+      { title: '부울', large: ['UNION', 'SUBTRACT'], small: ['INTERSECT'] },
+      { title: '3D 수정', large: ['3DMOVE', 'ROTATE3D'], small: ['MASSPROP', 'PROPERTIES'] },
+      { title: '3D 보기', large: ['3DORBIT', 'PLAN'], small: ['VSCURRENT', 'VIEWSW', 'VIEWFRONT'] },
+      { title: '2D 도면 만들기', large: ['VIEWBASE', 'FLATSHOT'] },
+    ],
+  },
+  {
     id: 'view', title: '보기', panels: [
       { title: '탐색', large: ['ZOOMEXTENTS', 'PAN'], small: ['ZOOM', 'REGEN'] },
       { title: '도면', large: ['NEW'], small: ['NEXTDOC', 'PREVDOC', 'CLOSE'], more: ['CLOSEALL'] },

@@ -4,6 +4,8 @@ import { Drawing, BYLAYER, type Entity, type Pt, type Block, type Layout } from 
 import { TAU, normAng, polar, dimGeometry, ellipsePoints, insertMatrix, transformEnt, apply } from './geom';
 import { Dwg_File_Type, Dwg_Object_Type, LibreDwg } from '@mlightcad/libredwg-web';
 import { insertAttrTexts, symbolByKind, ensureSymbolBlock, ensureTitleBlock } from './electrical';
+import { weld, featureEdges, groupFaces } from './mesh';
+
 import { PAPERS } from './plot';
 
 let libPromise: Promise<LibreDwg> | null = null;
@@ -19,6 +21,22 @@ export interface ImportReport { imported: number; skipped: Record<string, number
 type Any = any;
 
 const P = (p: Any): Pt => ({ x: +p?.x || 0, y: +p?.y || 0 });
+
+/** Polyface mesh (POLYLINE flag 64) → 3D solid mesh. */
+function pfaceToSolid(base: Any, e: Any): Entity[] {
+  const vs = e.vertices || [];
+  const pts = vs.filter((v: Any) => (v.flag & 192) === 192);
+  const pos: number[] = [];
+  for (const v of pts) pos.push(v.point?.x ?? v.x ?? 0, v.point?.y ?? v.y ?? 0, v.point?.z ?? v.z ?? 0);
+  const idx: number[] = [];
+  for (const v of vs) {
+    if ((v.flag & 192) !== 128) continue;
+    const q = [v.polyfaceIndex0, v.polyfaceIndex1, v.polyfaceIndex2, v.polyfaceIndex3].map((n: number) => Math.abs(n || 0) - 1).filter((n: number) => n >= 0 && n < pts.length);
+    for (let j = 1; j + 1 < q.length; j++) idx.push(q[0], q[j], q[j + 1]);
+  }
+  const m = weld(pos, idx);
+  return m.f.length ? [{ id: 0, ...base, type: 'solid', v: m.v, f: m.f, g: groupFaces(m.v, m.f), kind: '폴리면 메시' } as Entity] : [];
+}
 
 /** Convert AutoCAD text control codes. */
 export function cleanText(s: string): string {
@@ -116,6 +134,7 @@ function convertEnt(e: Any, rep: ImportReport): Entity[] {
       return [{ id: 0, ...base, type: 'poly', pts, bulges, closed }];
     }
     case 'POLYLINE2D': {
+      if (e.flag & 64) return pfaceToSolid(base, e);
       const vs = (e.vertices || []).filter((v: Any) => !(v.flag & 128) || (v.flag & 64));
       if (vs.length < 2) return [];
       return [{ id: 0, ...base, type: 'poly', pts: vs.map(P), bulges: vs.map((v: Any) => v.bulge || 0), closed: !!(e.flag & 1) }];
@@ -126,6 +145,18 @@ function convertEnt(e: Any, rep: ImportReport): Entity[] {
       return [{ id: 0, ...base, type: 'poly', pts: vs.map(P), bulges: vs.map(() => 0), closed: !!(e.flag & 1) }];
     }
     case 'TEXT': { const t = textEnt(base, e); return t ? [t] : []; }
+    case '3DFACE': {
+      const c = [e.corner1, e.corner2, e.corner3, e.corner4 ?? e.corner3].map((p: Any) => [p.x, p.y, p.z ?? 0]);
+      const pos = [...c[0], ...c[1], ...c[2], ...c[0], ...c[2], ...c[3]];
+      const m = weld(pos);
+      return m.f.length ? [{ id: 0, ...base, type: 'solid', v: m.v, f: m.f, kind: '3D 면' }] : [];
+    }
+    case 'MESH': {
+      const pos = Array.from(e.vertices as ArrayLike<number>), fl = e.faces as ArrayLike<number>, idx: number[] = [];
+      for (let i = 0; i < fl.length;) { const k = fl[i++]; if (!k || i + k > fl.length) break; for (let j = 1; j + 1 < k; j++) idx.push(fl[i], fl[i + j], fl[i + j + 1]); i += k; }
+      const m = weld(pos, idx);
+      return m.f.length ? [{ id: 0, ...base, type: 'solid', v: m.v, f: m.f, kind: '메시' }] : [];
+    }
     case 'ATTRIB': { const t = textEnt(base, e.text); return t ? [t] : []; }
     case 'MTEXT': {
       const lines = mtextLines(e.text || '');
@@ -240,6 +271,16 @@ export async function importBytes(bytes: Uint8Array, kind: 'dwg' | 'dxf', wasmDi
   const paper = kind === 'dxf' ? scanDxfPaper(new TextDecoder().decode(bytes)) : undefined;
   if (kind === 'dxf') for (const [n, p] of scanDxfXrefs(new TextDecoder().decode(bytes))) if (!xrefs.has(n)) xrefs.set(n, p);
   const d = fromDatabase(db, paper);
+  if (kind === 'dxf') {
+    // replace the meshes LibreDWG could not read with our own parse
+    const pf = scanDxfPfaces(new TextDecoder().decode(bytes));
+    if (pf.length) {
+      const before = d.modelEnts.length;
+      d.modelEnts = d.modelEnts.filter(e => !(e.type === 'solid' && e.kind === '폴리면 메시'));
+      lastReport.imported += pf.length - (before - d.modelEnts.length);
+      for (const e of pf) d.modelEnts.push({ ...e, id: d.newId() });
+    }
+  }
   for (const [n, p] of xrefs) {
     const b = d.blocks.get(n) ?? [...d.blocks.values()].find(x => x.name.toUpperCase() === n.toUpperCase());
     if (b) { b.xref = { path: p, status: 'unloaded' }; b.ents = []; }
@@ -270,6 +311,46 @@ export function scanDxfPaper(txt: string): { flags: boolean[]; limmax?: Pt } | u
     } else if (code === '67' && cur >= 0 && val === '1') flags[cur] = true;
   }
   return flags.some(f => f) ? { flags, limmax } : undefined;
+}
+
+/** Polyface meshes (POLYLINE 70 & 64) in model space of a DXF file. LibreDWG's DXF reader drops their face records. */
+export function scanDxfPfaces(txt: string): Entity[] {
+  const lines = txt.split(/\r?\n/);
+  const out: Entity[] = [];
+  let inEnt = false;
+  type Rec = { type: string; g: Map<number, string> };
+  const recs: Rec[] = [];
+  let cur: Rec | null = null;
+  for (let i = 0; i + 1 < lines.length; i += 2) {
+    const code = parseInt(lines[i].trim(), 10), val = lines[i + 1].trim();
+    if (code === 2 && val === 'ENTITIES' && !cur) { inEnt = true; continue; }
+    if (!inEnt) continue;
+    if (code === 0) {
+      if (val === 'ENDSEC') break;
+      cur = { type: val, g: new Map() };
+      recs.push(cur);
+    } else if (cur && !cur.g.has(code)) cur.g.set(code, val);
+  }
+  for (let r = 0; r < recs.length; r++) {
+    const pl = recs[r];
+    if (pl.type !== 'POLYLINE' || !((+(pl.g.get(70) ?? 0)) & 64) || pl.g.get(67) === '1') continue;
+    const pos: number[] = [], idx: number[] = [];
+    let k = r + 1;
+    for (; k < recs.length && recs[k].type === 'VERTEX'; k++) {
+      const v = recs[k].g, fl = +(v.get(70) ?? 0);
+      if ((fl & 192) === 192) pos.push(+(v.get(10) ?? 0), +(v.get(20) ?? 0), +(v.get(30) ?? 0));
+      else if (fl & 128) {
+        const q = [71, 72, 73, 74].map(c => Math.abs(+(v.get(c) ?? 0)) - 1).filter(n => n >= 0);
+        for (let j = 1; j + 1 < q.length; j++) idx.push(q[0], q[j], q[j + 1]);
+      }
+    }
+    r = k;
+    const m = weld(pos, idx.filter(n => n < pos.length / 3).length === idx.length ? idx : []);
+    if (!m.f.length) continue;
+    const color = pl.g.has(62) ? +pl.g.get(62)! : BYLAYER;
+    out.push({ id: 0, type: 'solid', layer: pl.g.get(8) ?? '0', color, ...(pl.g.has(6) ? { lt: pl.g.get(6) } : {}), v: m.v, f: m.f, g: groupFaces(m.v, m.f), kind: '폴리면 메시' } as Entity);
+  }
+  return out;
 }
 
 /** BLOCK records flagged as xref (70 & 4) with their path (group 1). */
@@ -518,6 +599,23 @@ function writeEnt(w: W, d: Drawing, e: Entity) {
       break;
     }
     case 'viewport': break; // written by exportDxf (paper space only)
+    case 'solid': {
+      // R12 polyface mesh; edges that are not sharp are written invisible (negative index)
+      const n = e.v.length / 3, nf = e.f.length / 3;
+      const sharp = new Set(featureEdges(e.v, e.f, e.g).map(([a, b]) => `${a},${b}`));
+      const vis = (a: number, b: number) => sharp.has(a < b ? `${a},${b}` : `${b},${a}`);
+      w.g(0, 'POLYLINE'); common(); w.g(66, 1); w.pt({ x: 0, y: 0 }); w.g(70, 64); w.g(71, n); w.g(72, nf);
+      for (let i = 0; i < n; i++) {
+        w.g(0, 'VERTEX'); w.g(8, safeName(e.layer)); w.g(10, e.v[i * 3]); w.g(20, e.v[i * 3 + 1]); w.g(30, e.v[i * 3 + 2]); w.g(70, 192);
+      }
+      for (let t = 0; t < e.f.length; t += 3) {
+        const [a, b, c] = [e.f[t], e.f[t + 1], e.f[t + 2]];
+        w.g(0, 'VERTEX'); w.g(8, safeName(e.layer)); w.pt({ x: 0, y: 0 }); w.g(70, 128);
+        w.g(71, (a + 1) * (vis(a, b) ? 1 : -1)); w.g(72, (b + 1) * (vis(b, c) ? 1 : -1)); w.g(73, (c + 1) * (vis(c, a) ? 1 : -1));
+      }
+      w.g(0, 'SEQEND'); w.g(8, safeName(e.layer));
+      break;
+    }
     case 'fill':
       for (const loop of e.loops) {
         if (!e.wipe && (loop.length === 4 || loop.length === 3)) {

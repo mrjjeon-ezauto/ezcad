@@ -1,6 +1,6 @@
 {
   "name": "ezcad",
-  "version": "0.10.0",
+  "version": "1.0.0",
   "description": "EZCAD - 윈도우/맥 공용 2D CAD",
   "scripts": {
     "dev": "vite",
@@ -14,6 +14,7 @@
   "license": "UNLICENSED",
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.1",
+    "@types/three": "^0.187.0",
     "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vite": "^8.4.3"
@@ -26,7 +27,11 @@
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
     "jspdf": "^4.2.1",
-    "pdfjs-dist": "^6.5.438"
+    "manifold-3d": "^4.0.0",
+    "pdfjs-dist": "^6.5.438",
+    "three": "^0.187.0",
+    "three-bvh-csg": "^0.0.19",
+    "three-mesh-bvh": "^0.10.1"
   },
   "private": true,
   "type": "module"
