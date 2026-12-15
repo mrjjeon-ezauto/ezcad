@@ -33,6 +33,10 @@ export interface Settings {
   polarInc: number;
   /** Object snap tracking (F11). */
   otrack: boolean;
+  /** Object snap aperture in screen px (APERTURE). */
+  aperture?: number;
+  /** PICKADD: true = each pick adds to the selection; false = a pick replaces it (Shift adds). */
+  pickadd?: boolean;
 }
 
 export class Editor {
@@ -56,6 +60,10 @@ export class Editor {
   private pending: { req: PointReq; resolve: (i: Input) => void; reject: (e: Error) => void } | null = null;
   private lastCursorWorld: Pt = { x: 0, y: 0 };
   private winStart: Pt | null = null;
+  /** One-shot object snap override from the right-click menu (cleared after the next point). */
+  snapOverride: SnapKind | null = null;
+  /** Keywords of the current prompt (for the right-click menu). */
+  get keywords(): string[] { return this.pending?.req.keywords ?? []; }
 
   // UI callbacks
   onPrompt: (s: string) => void = () => {};
@@ -167,7 +175,7 @@ export class Editor {
   }
 
   pick(p: Pt): Entity | null {
-    const tol = this.view.px(6);
+    const tol = this.view.px(Math.max(3, this.view.pickbox + 1.5));
     let best: Entity | null = null, bd = tol;
     for (let i = this.d.ents.length - 1; i >= 0; i--) {
       const e = this.d.ents[i];
@@ -202,8 +210,9 @@ export class Editor {
     const req = this.pending?.req;
     if (req?.pick || (!req && !this.cmdName)) return { p: raw, snap: null };
     const base = req?.base;
-    if (this.settings.osnap) {
-      const hit = findSnap(this.d, raw, this.view.px(12), this.settings.snapModes, base ?? null);
+    if (this.settings.osnap || this.snapOverride) {
+      const modes = this.snapOverride ? new Set([this.snapOverride]) : this.settings.snapModes;
+      const hit = findSnap(this.d, raw, this.view.px(this.settings.aperture ?? 12), modes, base ?? null);
       if (hit) return { p: hit.p, snap: hit };
     }
     const tr = this.track(raw, base);
@@ -341,7 +350,8 @@ export class Editor {
     }
     const hit = this.pick(raw);
     if (hit) {
-      this.selectHit(hit, !shift);
+      if (!shift && this.settings.pickadd === false) this.ov.selection.clear();
+      this.selectHit(hit, !(shift && this.settings.pickadd !== false));
       this.onChange();
       this.redraw();
     } else {
@@ -353,6 +363,7 @@ export class Editor {
     const p = this.pending;
     if (!p) return;
     this.pending = null;
+    this.snapOverride = null;
     this.tracked = []; this.ov.tracked = []; this.ov.guides = []; this.ov.tip = null;
     this.ov.preview = [];
     this.ov.window = null;

@@ -7,7 +7,7 @@ import { dist, segDist, insertMatrix, apply, arcPoints, TAU } from './geom';
 export interface SymbolDef {
   kind: string;          // block name suffix (EZ_<kind>)
   ko: string;            // display name
-  group: '전원·보호' | '제어' | '출력·부하' | 'PLC' | '기타';
+  group: '전원·보호' | '제어' | '출력·부하' | 'PLC' | '계측·부품' | '기타';
   prefix: string;        // default tag prefix
   /** Contacts take the tag of an existing coil. */
   contactOf?: boolean;
@@ -20,6 +20,8 @@ const L = (x1: number, y1: number, x2: number, y2: number): Entity => ({ id: 0, 
 const C = (x: number, y: number, r: number): Entity => ({ id: 0, type: 'circle', layer: '0', color: BYBLOCK, c: { x, y }, r });
 const T = (x: number, y: number, h: number, text: string, align: 0 | 1 | 2 = 1): Entity => ({ id: 0, type: 'text', layer: '0', color: BYBLOCK, p: { x, y }, h, rot: 0, text, align });
 const R = (x1: number, y1: number, x2: number, y2: number): Entity => ({ id: 0, type: 'poly', layer: '0', color: BYBLOCK, pts: [{ x: x1, y: y1 }, { x: x2, y: y1 }, { x: x2, y: y2 }, { x: x1, y: y2 }], bulges: [0, 0, 0, 0], closed: true });
+const A = (x: number, y: number, r: number, a1: number, a2: number): Entity => ({ id: 0, type: 'arc', layer: '0', color: BYBLOCK, c: { x, y }, r, a1: (a1 * Math.PI) / 180, a2: (a2 * Math.PI) / 180 });
+const P = (pts: [number, number][], closed = false): Entity => ({ id: 0, type: 'poly', layer: '0', color: BYBLOCK, pts: pts.map(([x, y]) => ({ x, y })), bulges: pts.map(() => 0), closed });
 const DOT = (x: number, y: number, r: number): Entity => ({ id: 0, type: 'fill', layer: '0', color: BYBLOCK, loops: [arcPoints({ x, y }, r, 0, TAU, 16).slice(0, -1)] });
 
 const tagAtt = (x = 3.5, y = -3.2): AttDef => ({ tag: 'TAG', prompt: '태그', p: { x, y }, h: 2.5, align: 0, def: '' });
@@ -38,6 +40,12 @@ export const SYMBOLS: SymbolDef[] = [
   { kind: 'FUSE', ko: '퓨즈', group: '전원·보호', prefix: 'F', ents: [L(0, 0, 0, -10), R(-1.2, -2.5, 1.2, -7.5)], conns: V, attdefs: [tagAtt(), specAtt(), hidden('DESC', '설명')] },
   { kind: 'THR', ko: '열동계전기(히터)', group: '전원·보호', prefix: 'THR', ents: [L(0, 0, 0, -2.5), L(0, -7.5, 0, -10), R(-2, -2.5, 2, -7.5), { id: 0, type: 'poly', layer: '0', color: BYBLOCK, pts: [{ x: 0, y: -2.5 }, { x: 0, y: -4 }, { x: 1, y: -4 }, { x: 1, y: -6 }, { x: 0, y: -6 }, { x: 0, y: -7.5 }], bulges: [0, 0, 0, 0, 0, 0], closed: false }], conns: V, attdefs: [tagAtt(), specAtt(), hidden('DESC', '설명')] },
   { kind: 'TR', ko: '변압기', group: '전원·보호', prefix: 'TR', ents: [L(0, 0, 0, -2), C(0, -4, 2), C(0, -7, 2), L(0, -9, 0, -11)], conns: [{ x: 0, y: 0 }, { x: 0, y: -11 }], attdefs: [tagAtt(), specAtt(3.5, -7.5), hidden('DESC', '설명')] },
+  { kind: 'MCCB3', ko: '3극 차단기', group: '전원·보호', prefix: 'MCCB', ents: [...[-4, 0, 4].flatMap(x => [L(x, 0, x, -3.5), L(x, -6.5, x, -10), L(x, -6.5, x - 2.2, -3.2), L(x - 1, -2.5, x + 1, -4.5), L(x - 1, -4.5, x + 1, -2.5)]), L(-5.1, -4.85, 2.9, -4.85)], conns: [{ x: -4, y: 0 }, { x: 0, y: 0 }, { x: 4, y: 0 }, { x: -4, y: -10 }, { x: 0, y: -10 }, { x: 4, y: -10 }], attdefs: [tagAtt(6, -3.2), specAtt(6, -6.8), hidden('DESC', '설명')] },
+  { kind: 'MC3', ko: '3극 주접점(MC)', group: '전원·보호', prefix: 'MC', contactOf: true, ents: [...[-4, 0, 4].flatMap(x => [L(x, 0, x, -3.5), L(x, -6.5, x, -10), L(x, -6.5, x - 2.2, -3.2), A(x, -3.5, 0.6, 0, 180)]), L(-5.1, -4.85, 2.9, -4.85)], conns: [{ x: -4, y: 0 }, { x: 0, y: 0 }, { x: 4, y: 0 }, { x: -4, y: -10 }, { x: 0, y: -10 }, { x: 4, y: -10 }], attdefs: [tagAtt(6, -3.2)] },
+  { kind: 'THR3', ko: '3극 열동계전기', group: '전원·보호', prefix: 'THR', ents: [...[-4, 0, 4].flatMap(x => [L(x, 0, x, -3), L(x, -7, x, -10), P([[x, -3], [x, -4], [x + 1, -4], [x + 1, -6], [x, -6], [x, -7]])]), R(-5.5, -3, 5.5, -7)], conns: [{ x: -4, y: 0 }, { x: 0, y: 0 }, { x: 4, y: 0 }, { x: -4, y: -10 }, { x: 0, y: -10 }, { x: 4, y: -10 }], attdefs: [tagAtt(7, -3.2), specAtt(7, -6.8), hidden('DESC', '설명')] },
+  { kind: 'DS', ko: '단로기·개폐기', group: '전원·보호', prefix: 'DS', ents: [L(0, 0, 0, -3.5), L(0, -6.5, 0, -10), L(0, -6.5, -2.4, -3), L(-1.2, -3.5, 1.2, -3.5), C(0, -6.5, 0.45)], conns: V, attdefs: [tagAtt(), specAtt(), hidden('DESC', '설명')] },
+  { kind: 'CT', ko: '변류기(CT)', group: '전원·보호', prefix: 'CT', ents: [L(0, 0, 0, -10), C(0, -5, 2), L(2, -5, 4, -5), L(4, -5, 4, -3.5), L(4, -5, 4, -6.5)], conns: V, attdefs: [tagAtt(5, -3.2), specAtt(5, -6.8), hidden('DESC', '설명')] },
+  { kind: 'SPD', ko: '서지 보호기', group: '전원·보호', prefix: 'SPD', ents: [L(0, 0, 0, -2.5), R(-2, -2.5, 2, -7.5), P([[-0.8, -3.6], [0.8, -5], [-0.8, -5], [0.8, -6.4]]), L(0, -7.5, 0, -10)], conns: V, attdefs: [tagAtt(), specAtt(), hidden('DESC', '설명')] },
   { kind: 'GND', ko: '접지', group: '전원·보호', prefix: 'E', ents: [L(0, 0, 0, -3), L(-2.5, -3, 2.5, -3), L(-1.6, -4, 1.6, -4), L(-0.7, -5, 0.7, -5)], conns: [{ x: 0, y: 0 }], attdefs: [hidden('TAG', '태그')] },
   // 제어
   { kind: 'NO', ko: 'a접점', group: '제어', prefix: 'CR', contactOf: true, ents: noContact, conns: V, attdefs: [tagAtt()] },
@@ -47,6 +55,14 @@ export const SYMBOLS: SymbolDef[] = [
   { kind: 'PB_NC', ko: '푸시버튼 b', group: '제어', prefix: 'PB', ents: [...ncContact, L(1.1, -4.75, -2.5, -4.75), L(-2.5, -3.5, -2.5, -6)], conns: V, attdefs: [tagAtt(), specAtt(), hidden('DESC', '설명')] },
   { kind: 'SS', ko: '셀렉터 스위치', group: '제어', prefix: 'SS', ents: [...noContact, L(-1.1, -4.85, -4, -4.85), L(-4, -4.85, -5, -3.6), L(-4, -4.85, -5, -6.1)], conns: V, attdefs: [tagAtt(), specAtt(), hidden('DESC', '설명')] },
   { kind: 'TIMER_NO', ko: '타이머 a접점', group: '제어', prefix: 'T', contactOf: true, ents: [...noContact, { id: 0, type: 'arc', layer: '0', color: BYBLOCK, c: { x: -3.5, y: -4.85 }, r: 1.3, a1: -Math.PI / 2, a2: Math.PI / 2 }], conns: V, attdefs: [tagAtt()] },
+  { kind: 'TIMER_NC', ko: '타이머 b접점', group: '제어', prefix: 'T', contactOf: true, ents: [...ncContact, A(-2.4, -4.75, 1.3, 90, 270)], conns: V, attdefs: [tagAtt()] },
+  { kind: 'EMG', ko: '비상정지 버튼', group: '제어', prefix: 'EMG', ents: [...ncContact, L(1.1, -4.75, -2.5, -4.75), A(-3.6, -4.75, 1.4, 90, 270), L(-3.6, -3.35, -3.6, -6.15)], conns: V, attdefs: [tagAtt(), specAtt(), hidden('DESC', '설명')] },
+  { kind: 'PS', ko: '압력 스위치', group: '제어', prefix: 'PS', ents: [...noContact, L(-1.1, -4.85, -3, -4.85), A(-4, -4.85, 1, 90, 270), L(-4, -3.85, -4, -5.85)], conns: V, attdefs: [tagAtt(), specAtt(), hidden('DESC', '설명')] },
+  { kind: 'TS', ko: '온도 스위치', group: '제어', prefix: 'TS', ents: [...noContact, L(-1.1, -4.85, -2.6, -4.85), R(-5.4, -3.6, -2.6, -6.1), T(-4, -5.5, 1.6, 't°')], conns: V, attdefs: [tagAtt(), specAtt(), hidden('DESC', '설명')] },
+  { kind: 'FLS', ko: '플로트 스위치', group: '제어', prefix: 'FLS', ents: [...noContact, L(-1.1, -4.85, -3.2, -4.85), C(-4.2, -4.85, 1)], conns: V, attdefs: [tagAtt(), specAtt(), hidden('DESC', '설명')] },
+  { kind: 'PROX', ko: '근접 센서', group: '제어', prefix: 'PX', ents: [L(0, 0, 0, -2.5), R(-2.5, -2.5, 2.5, -7.5), P([[0, -3.3], [1.7, -5], [0, -6.7], [-1.7, -5]], true), L(0, -7.5, 0, -10)], conns: V, attdefs: [tagAtt(), specAtt(), hidden('DESC', '설명')] },
+  { kind: 'PHOTO', ko: '광전 센서', group: '제어', prefix: 'PH', ents: [L(0, 0, 0, -2.5), R(-2.5, -2.5, 2.5, -7.5), L(-1.6, -3.4, 0.2, -5.2), L(-0.6, -3.4, 1.2, -5.2), L(0.2, -5.2, -0.6, -5.0), L(1.2, -5.2, 0.4, -5.0), L(0, -7.5, 0, -10)], conns: V, attdefs: [tagAtt(), specAtt(), hidden('DESC', '설명')] },
+  { kind: 'FOOT', ko: '풋 스위치', group: '제어', prefix: 'FS', ents: [...noContact, L(-1.1, -4.85, -3, -4.85), P([[-3, -3.6], [-5, -4.6], [-3, -6.1]], true)], conns: V, attdefs: [tagAtt(), specAtt(), hidden('DESC', '설명')] },
   { kind: 'LS', ko: '리밋 스위치', group: '제어', prefix: 'LS', ents: [...noContact, L(-1.1, -4.85, -3, -4.85), { id: 0, type: 'poly', layer: '0', color: BYBLOCK, pts: [{ x: -3, y: -4.85 }, { x: -4, y: -3.85 }, { x: -5, y: -4.85 }, { x: -4, y: -5.85 }], bulges: [0, 0, 0, 0], closed: true }], conns: V, attdefs: [tagAtt(), specAtt(), hidden('DESC', '설명')] },
   // 출력·부하
   { kind: 'COIL', ko: '릴레이 코일', group: '출력·부하', prefix: 'CR', ents: [L(0, 0, 0, -2.5), C(0, -5, 2.5), L(0, -7.5, 0, -10)], conns: V, attdefs: [tagAtt(), specAtt(), hidden('DESC', '설명')] },
@@ -57,9 +73,32 @@ export const SYMBOLS: SymbolDef[] = [
   { kind: 'MOTOR', ko: '전동기', group: '출력·부하', prefix: 'M', ents: [L(0, 0, 0, -5), C(0, -10, 5), T(0, -10.7, 3.5, 'M'), T(0, -13.6, 1.8, '3~')], conns: [{ x: 0, y: 0 }], attdefs: [tagAtt(6, -8.5), specAtt(6, -12), hidden('DESC', '설명')] },
   { kind: 'HEATER', ko: '히터', group: '출력·부하', prefix: 'H', ents: [L(0, 0, 0, -2), R(-1.5, -2, 1.5, -8), L(-1.5, -3.5, 1.5, -3.5), L(-1.5, -5, 1.5, -5), L(-1.5, -6.5, 1.5, -6.5), L(0, -8, 0, -10)], conns: V, attdefs: [tagAtt(), specAtt(), hidden('DESC', '설명')] },
   { kind: 'SOL', ko: '솔레노이드 밸브', group: '출력·부하', prefix: 'SOL', ents: [L(0, 0, 0, -2.5), R(-2.5, -2.5, 2.5, -7.5), L(-2.5, -7.5, 2.5, -2.5), L(0, -7.5, 0, -10)], conns: V, attdefs: [tagAtt(), specAtt(), hidden('DESC', '설명')] },
+  { kind: 'SSR', ko: 'SSR', group: '출력·부하', prefix: 'SSR', ents: [L(0, 0, 0, -2), R(-3.5, -2, 3.5, -8), T(0, -5.7, 1.8, 'SSR'), L(0, -8, 0, -10)], conns: V, attdefs: [tagAtt(4.5, -3.2), specAtt(4.5, -6.8), hidden('DESC', '설명')] },
+  { kind: 'INV', ko: '인버터', group: '출력·부하', prefix: 'INV', ents: [L(0, 0, 0, -1.5), R(-4, -1.5, 4, -8.5), L(-4, -8.5, 4, -1.5), T(-1.8, -4.3, 1.6, '~'), T(2, -8, 1.6, '~'), L(0, -8.5, 0, -10)], conns: V, attdefs: [tagAtt(5, -3.2), specAtt(5, -6.8), hidden('DESC', '설명')] },
+  { kind: 'FAN', ko: '팬', group: '출력·부하', prefix: 'FAN', ents: [L(0, 0, 0, -2), C(0, -5, 3), A(-1.2, -4.2, 1.2, 0, 180), A(1.2, -5.8, 1.2, 180, 360), L(0, -8, 0, -10)], conns: V, attdefs: [tagAtt(4, -3.2), specAtt(4, -6.8), hidden('DESC', '설명')] },
+  { kind: 'BRAKE', ko: '브레이크 코일', group: '출력·부하', prefix: 'MB', ents: [L(0, 0, 0, -2.5), R(-3, -2.5, 3, -7.5), L(-3, -5, 3, -5), L(0, -7.5, 0, -10)], conns: V, attdefs: [tagAtt(4, -3.2), specAtt(4, -6.8), hidden('DESC', '설명')] },
+  { kind: 'HORN', ko: '경광등·사이렌', group: '출력·부하', prefix: 'HN', ents: [L(0, 0, 0, -2.5), C(0, -5, 2.5), L(-1.77, -3.23, 1.77, -6.77), L(-1.77, -6.77, 1.77, -3.23), L(-3.6, -2.2, -4.6, -1.4), L(3.6, -2.2, 4.6, -1.4), L(0, -1.6, 0, -0.9), L(0, -7.5, 0, -10)], conns: V, attdefs: [tagAtt(), specAtt(), hidden('DESC', '설명')] },
   // PLC
   { kind: 'PLC_IN', ko: 'PLC 입력', group: 'PLC', prefix: 'X', ents: [L(0, 0, 0, -2), R(-4, -2, 4, -8), T(0, -5.8, 2, 'IN'), L(0, -8, 0, -10)], conns: V, attdefs: [{ tag: 'ADDR', prompt: '주소', p: { x: 5, y: -4 }, h: 2.5, align: 0, def: 'P00' }, { tag: 'DESC', prompt: '설명', p: { x: 5, y: -7.2 }, h: 2, align: 0, def: '' }, hidden('TAG', '태그')] },
   { kind: 'PLC_OUT', ko: 'PLC 출력', group: 'PLC', prefix: 'Y', ents: [L(0, 0, 0, -2), R(-4, -2, 4, -8), T(0, -5.8, 2, 'OUT'), L(0, -8, 0, -10)], conns: V, attdefs: [{ tag: 'ADDR', prompt: '주소', p: { x: 5, y: -4 }, h: 2.5, align: 0, def: 'P40' }, { tag: 'DESC', prompt: '설명', p: { x: 5, y: -7.2 }, h: 2, align: 0, def: '' }, hidden('TAG', '태그')] },
+  { kind: 'PLC_AI', ko: 'PLC 아날로그 입력', group: 'PLC', prefix: 'AI', ents: [L(0, 0, 0, -2), R(-4, -2, 4, -8), T(0, -5.8, 2, 'AI'), L(0, -8, 0, -10)], conns: V, attdefs: [{ tag: 'ADDR', prompt: '주소', p: { x: 5, y: -4 }, h: 2.5, align: 0, def: 'AI0' }, { tag: 'DESC', prompt: '설명', p: { x: 5, y: -7.2 }, h: 2, align: 0, def: '' }, hidden('TAG', '태그')] },
+  { kind: 'PLC_AO', ko: 'PLC 아날로그 출력', group: 'PLC', prefix: 'AO', ents: [L(0, 0, 0, -2), R(-4, -2, 4, -8), T(0, -5.8, 2, 'AO'), L(0, -8, 0, -10)], conns: V, attdefs: [{ tag: 'ADDR', prompt: '주소', p: { x: 5, y: -4 }, h: 2.5, align: 0, def: 'AO0' }, { tag: 'DESC', prompt: '설명', p: { x: 5, y: -7.2 }, h: 2, align: 0, def: '' }, hidden('TAG', '태그')] },
+  // 계측·부품
+  { kind: 'AM', ko: '전류계', group: '계측·부품', prefix: 'AM', ents: [L(0, 0, 0, -2), C(0, -5, 3), T(0, -6, 2.6, 'A'), L(0, -8, 0, -10)], conns: V, attdefs: [tagAtt(4, -3.2), specAtt(4, -6.8), hidden('DESC', '설명')] },
+  { kind: 'VM', ko: '전압계', group: '계측·부품', prefix: 'VM', ents: [L(0, 0, 0, -2), C(0, -5, 3), T(0, -6, 2.6, 'V'), L(0, -8, 0, -10)], conns: V, attdefs: [tagAtt(4, -3.2), specAtt(4, -6.8), hidden('DESC', '설명')] },
+  { kind: 'WHM', ko: '전력량계', group: '계측·부품', prefix: 'WHM', ents: [L(0, 0, 0, -2), C(0, -5, 3), T(0, -5.8, 1.8, 'Wh'), L(0, -8, 0, -10)], conns: V, attdefs: [tagAtt(4, -3.2), specAtt(4, -6.8), hidden('DESC', '설명')] },
+  { kind: 'TC', ko: '온도 조절기', group: '계측·부품', prefix: 'TC', ents: [L(0, 0, 0, -2), R(-3.5, -2, 3.5, -8), T(0, -5.7, 1.8, 'TIC'), L(0, -8, 0, -10)], conns: V, attdefs: [tagAtt(4.5, -3.2), specAtt(4.5, -6.8), hidden('DESC', '설명')] },
+  { kind: 'TCPL', ko: '열전대(TC)', group: '계측·부품', prefix: 'TE', ents: [L(-1, 0, -1, -6), L(1, 0, 1, -6), L(-1, -6, 0, -8), L(1, -6, 0, -8), DOT(0, -8, 0.5)], conns: [{ x: -1, y: 0 }, { x: 1, y: 0 }], attdefs: [tagAtt(2.5, -3.2), specAtt(2.5, -6.8), hidden('DESC', '설명')] },
+  { kind: 'RES', ko: '저항', group: '계측·부품', prefix: 'R', ents: [L(0, 0, 0, -2.5), R(-1, -2.5, 1, -7.5), L(0, -7.5, 0, -10)], conns: V, attdefs: [tagAtt(), specAtt(), hidden('DESC', '설명')] },
+  { kind: 'CAP', ko: '콘덴서', group: '계측·부품', prefix: 'C', ents: [L(0, 0, 0, -4.4), L(-2.5, -4.4, 2.5, -4.4), L(-2.5, -5.6, 2.5, -5.6), L(0, -5.6, 0, -10)], conns: V, attdefs: [tagAtt(), specAtt(), hidden('DESC', '설명')] },
+  { kind: 'DIODE', ko: '다이오드', group: '계측·부품', prefix: 'D', ents: [L(0, 0, 0, -3.5), P([[-1.8, -3.5], [1.8, -3.5], [0, -6.3]], true), L(-1.8, -6.3, 1.8, -6.3), L(0, -6.3, 0, -10)], conns: V, attdefs: [tagAtt(), specAtt(), hidden('DESC', '설명')] },
+  { kind: 'LED', ko: 'LED', group: '계측·부품', prefix: 'LED', ents: [L(0, 0, 0, -3.5), P([[-1.8, -3.5], [1.8, -3.5], [0, -6.3]], true), L(-1.8, -6.3, 1.8, -6.3), L(0, -6.3, 0, -10), L(2.2, -4, 3.6, -2.6), L(2.6, -5.2, 4, -3.8)], conns: V, attdefs: [tagAtt(4.5, -3.2), specAtt(4.5, -6.8), hidden('DESC', '설명')] },
+  { kind: 'BATT', ko: '배터리', group: '계측·부품', prefix: 'BT', ents: [L(0, 0, 0, -4.2), L(-3, -4.2, 3, -4.2), L(-1.5, -5.2, 1.5, -5.2), L(-3, -6.2, 3, -6.2), L(-1.5, -7.2, 1.5, -7.2), L(0, -7.2, 0, -10)], conns: V, attdefs: [tagAtt(4, -3.2), specAtt(4, -6.8), hidden('DESC', '설명')] },
+  { kind: 'PSU', ko: '전원 공급기(SMPS)', group: '계측·부품', prefix: 'PSU', ents: [L(0, 0, 0, -1.5), R(-4, -1.5, 4, -8.5), T(0, -4.4, 1.6, 'AC'), T(0, -7.6, 1.6, 'DC'), L(-3, -5.2, 3, -5.2), L(0, -8.5, 0, -10)], conns: V, attdefs: [tagAtt(5, -3.2), specAtt(5, -6.8), hidden('DESC', '설명')] },
+  // 기타
+  { kind: 'CONN', ko: '커넥터', group: '기타', prefix: 'CN', ents: [L(0, 0, 0, -4), P([[-1.5, -3], [0, -4.5], [1.5, -3]]), P([[-1.5, -5.5], [0, -7], [1.5, -5.5]]), L(0, -5.5, 0, -10)], conns: V, attdefs: [tagAtt()] },
+  { kind: 'PE', ko: '보호 접지(PE)', group: '기타', prefix: 'PE', ents: [L(0, 0, 0, -3), L(-2.5, -3, 2.5, -3), L(-1.6, -4, 1.6, -4), L(-0.7, -5, 0.7, -5), C(0, -3.6, 3.4)], conns: [{ x: 0, y: 0 }], attdefs: [hidden('TAG', '태그')] },
+  { kind: 'OFFPAGE', ko: '연결 표시(다른 도면)', group: '기타', prefix: 'REF', ents: [P([[-3, 0], [3, 0], [5, -2], [3, -4], [-3, -4]], true)], conns: [{ x: -3, y: -2 }], attdefs: [{ tag: 'TAG', prompt: '연결 이름/도면', p: { x: 0, y: -2.9 }, h: 2, align: 1, def: '' }] },
   // 기타
   { kind: 'TERM', ko: '단자', group: '기타', prefix: 'TB', ents: [C(0, -1, 1), L(0, 0, 0, 0)], conns: [{ x: 0, y: 0 }, { x: 0, y: -2 }], attdefs: [{ tag: 'TAG', prompt: '단자번호', p: { x: 1.8, y: -1.8 }, h: 2, align: 0, def: '' }] },
   { kind: 'DOT', ko: '접속점', group: '기타', prefix: '', ents: [DOT(0, 0, 0.6)], conns: [{ x: 0, y: 0 }] },

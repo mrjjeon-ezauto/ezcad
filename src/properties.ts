@@ -277,7 +277,8 @@ export function hitGrip(ed: Editor, sx: number, sy: number): { p: Pt } | null {
     if (!ed.ov.selection.has(e.id)) continue;
     for (const g of gripPoints(e)) {
       const s = ed.view.toScreen(g);
-      if (Math.abs(s.x - sx) <= 6 && Math.abs(s.y - sy) <= 6) return { p: g };
+      const t = ed.view.gripSize + 2;
+      if (Math.abs(s.x - sx) <= t && Math.abs(s.y - sy) <= t) return { p: g };
     }
   }
   return null;

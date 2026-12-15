@@ -49,10 +49,13 @@ export const TABS: Tab[] = [
   },
   {
     id: 'elec', title: '전기', panels: [
-      { title: '심볼', large: ['SYMPALETTE'], small: ['SYMBOL', 'ATTEDIT'] },
-      { title: '회로', large: ['WIRE', 'WIRENO'], small: ['JUNCTION', 'LADDER'] },
+      { title: '회로', large: ['SYMPALETTE', 'WIRE', 'WIRENO'], small: ['LADDER', 'JUNCTION', 'ATTEDIT'], more: ['SYMBOL'] },
+      { title: '전원·보호', large: ['S_MCCB', 'S_MCCB3'], small: ['S_ELB', 'S_FUSE', 'S_THR', 'S_THR3', 'S_MC3', 'S_TR'], more: ['S_DS', 'S_CT', 'S_SPD', 'S_GND', 'S_PE'] },
+      { title: '접점·스위치', large: ['S_NO', 'S_NC'], small: ['S_PB_NO', 'S_PB_NC', 'S_EMG', 'S_SS', 'S_TIMER_NO', 'S_TIMER_NC'], more: ['S_THR_NC', 'S_LS', 'S_PS', 'S_TS', 'S_FLS', 'S_FOOT', 'S_PROX', 'S_PHOTO'] },
+      { title: '코일·부하', large: ['S_COIL', 'S_MC'], small: ['S_TIMER', 'S_LAMP', 'S_MOTOR', 'S_SOL', 'S_HEATER', 'S_BUZZER'], more: ['S_SSR', 'S_INV', 'S_FAN', 'S_BRAKE', 'S_HORN'] },
+      { title: 'PLC·계측', large: ['S_PLC_IN', 'S_PLC_OUT'], small: ['S_PLC_AI', 'S_PLC_AO', 'S_AM', 'S_VM', 'S_TC', 'S_PSU'], more: ['S_WHM', 'S_TCPL', 'S_RES', 'S_CAP', 'S_DIODE', 'S_LED', 'S_BATT', 'S_TERM', 'S_CONN', 'S_OFFPAGE'] },
       { title: '보고서', large: ['BOM'], small: ['IOLIST', 'CROSSREF'] },
-      { title: '도면', large: ['TITLEBLOCK'] },
+      { title: '도면', large: ['TITLEBLOCK', 'DRAWFRAME'] },
     ],
   },
   {
@@ -66,6 +69,16 @@ export const TABS: Tab[] = [
       { title: '배치', large: ['NEWLAYOUT', 'PAGESETUP'], small: ['LAYOUT', 'MODEL', 'TITLEBLOCK'] },
       { title: '뷰포트', large: ['MVIEW', 'VPSCALE'], small: ['MSPACE', 'PSPACE', 'VPMAX'] },
       { title: '출력', large: ['PLOT'], small: [] },
+    ],
+  },
+  {
+    id: 'mech', title: '기계', panels: [
+      { title: '체결 부품', large: ['MBOLT', 'MSCREW'], small: ['MNUT', 'MWASHER', 'MHOLE'] },
+      { title: '기계 요소', large: ['MBEARING'], small: ['FILLET', 'CHAMFER', 'HATCH'] },
+      { title: '중심선', large: ['CENTERMARK', 'CENTERLINE'] },
+      { title: '치수', large: ['DIMLINEAR', 'QDIM'], small: ['DIMDIAMETER', 'DIMRADIUS', 'DIMANGULAR', 'DIMORDINATE', 'DIMBASELINE', 'DIMCONTINUE'] },
+      { title: '기호', large: ['TOLERANCE', 'ROUGHNESS', 'WELD'], small: ['DATUM', 'BALLOON', 'SECTIONMARK'], more: ['LEADER', 'REVCLOUD'] },
+      { title: '도면', large: ['DRAWFRAME', 'PARTSLIST'], small: ['VIEWBASE', 'TABLE', 'MASSPROP'] },
     ],
   },
   {

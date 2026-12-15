@@ -17,6 +17,8 @@ import { registerClipboardCommands } from './clipboard';
 import { registerMoreCommands } from './commands2';
 import { registerAdvancedCommands } from './commands3';
 import { registerSolidCommands, setup3d, refresh3d } from './solid3d';
+import { registerMechanicalCommands } from './mechanical';
+import { loadPrefs, optionsDialog, showMenu, closeMenu, type MenuItem } from './options';
 import { PropertiesPalette, hitGrip, gripEdit } from './properties';
 import { registerElectricalCommands, buildPalette, insertSymbol, editAttributes, insertAt } from './elecmds';
 import { initShortcuts, keyMap, keyString } from './shortcuts';
@@ -36,6 +38,7 @@ const ed = new Editor(canvas);
 const cmdInput = $<HTMLInputElement>('#cmdinput');
 const history = $('#history');
 let lastCmd: CmdDef | null = null;
+let recentCmds: CmdDef[] = [];
 
 // ---------------- settings ----------------
 /** Linear display precision (UNITS). */
@@ -55,6 +58,17 @@ ed.settings.otrack = saved.otrack ?? true;
 if (saved.polarInc > 0) ed.settings.polarInc = saved.polarInc;
 if (Array.isArray(saved.snapModes)) ed.settings.snapModes = new Set(saved.snapModes);
 if (saved.luprec >= 0) luprec = saved.luprec;
+// ---------------- preferences (OPTIONS) ----------------
+const prefs = loadPrefs();
+function applyPrefs() {
+  const v = ed.view;
+  v.bg = prefs.bg; v.crossPct = prefs.crossPct; v.crossColor = prefs.crossColor; v.markerColor = prefs.markerColor; v.markerSize = prefs.markerSize;
+  v.pickbox = prefs.pickbox; v.gripSize = prefs.gripSize; v.gripColor = prefs.gripColor; v.selColor = prefs.selColor; v.hoverHighlight = prefs.hoverHighlight;
+  v.gridSpacing = prefs.gridSpacing;
+  ed.settings.aperture = prefs.aperture; ed.settings.pickadd = prefs.pickadd;
+  ed.redraw?.();
+}
+applyPrefs();
 const persist = () => localStorage.setItem(settingsKey, JSON.stringify({
   ...appSettings, ortho: ed.settings.ortho, osnap: ed.settings.osnap, gridSnap: ed.settings.gridSnap, grid: ed.view.grid,
   polar: ed.settings.polar, otrack: ed.settings.otrack, polarInc: ed.settings.polarInc, snapModes: [...ed.settings.snapModes], luprec,
@@ -249,7 +263,7 @@ function wasmDir() { return new URL('./wasm', document.baseURI).href; }
 
 async function save(saveAs: boolean): Promise<boolean> {
   let path = currentPath;
-  const defName = (ed.fileName ?? '도면1.dwg').replace(/\.(dxf|dwg)$/i, '') + (isMobile ? '.dxf' : '.dwg');
+  const defName = (ed.fileName ?? '도면1.dwg').replace(/\.(dxf|dwg)$/i, '') + (isMobile || prefs.saveFormat === 'dxf' ? '.dxf' : '.dwg');
   if (!path || saveAs || !isTauri) {
     path = await saveDialog(defName);
     if (!path) return false;
@@ -291,14 +305,15 @@ registerCommand({ name: 'QSAVE', ko: '저장', aliases: ['SAVE'], fn: async () =
 registerCommand({ name: 'SAVEAS', ko: '다른 이름으로 저장', aliases: [], fn: async () => { await save(true); } });
 registerCommand({ name: 'LAYER', ko: '도면층', aliases: ['LA'], fn: async () => { toggleLayerPanel(true); } });
 registerCommand({
-  name: 'OPTIONS', ko: '옵션', aliases: ['OP'], fn: async () => {
-    const found = await findOdaConverter(appSettings.odaPath || null);
-    const r = await dialog('옵션',
-      `DWG 저장 버전: ${appSettings.dwgVersion}\nODA File Converter: ${found ?? '찾을 수 없음'}\n\n아래에 ODA File Converter 실행 파일 경로를 직접 지정할 수 있습니다 (비워두면 자동 검색).`,
-      ['저장', '취소'], appSettings.odaPath);
-    if (r.btn === 0) { appSettings.odaPath = r.value.trim(); persist(); }
-    const v = await ed.getString('DWG 저장 버전 [ACAD2018/ACAD2013/ACAD2010/ACAD2007/ACAD2004/ACAD2000]', appSettings.dwgVersion);
-    if (v && /^ACAD20(18|13|10|07|04|00)$/i.test(v)) { appSettings.dwgVersion = v.toUpperCase() as DwgVersion; persist(); }
+  name: 'OPTIONS', ko: '옵션', aliases: ['OP', 'PREFERENCES'], fn: async () => {
+    const found = await findOdaConverter(appSettings.odaPath || null).catch(() => null);
+    const run = (n: string) => { const d = findCommand(n); if (d) setTimeout(() => startCommand(d), 0); };
+    optionsDialog({
+      prefs, odaPath: appSettings.odaPath, dwgVersion: appSettings.dwgVersion, odaFound: found,
+      apply: () => { ed.view.grid = prefs.showGrid; applyPrefs(); persist(); ed.redraw(); refresh3d(); },
+      saveOda: (path, ver) => { appSettings.odaPath = path; if (/^ACAD20(18|13|10|07|04|00)$/.test(ver)) appSettings.dwgVersion = ver as DwgVersion; persist(); },
+      drafting: () => run('DSETTINGS'), units: () => run('UNITS'), shortcuts: () => run('ALIASEDIT'),
+    });
   },
 });
 // ---------------- PDF import ----------------
@@ -379,9 +394,10 @@ registerCommand({
 registerCommand({
   name: 'ALIASEDIT', ko: '단축키 설정', aliases: ['SHORTCUTS', 'CUI'], fn: async () => {
     shortcutDialog(
-      () => { ed.log('단축키를 저장했습니다.'); buildRibbon(); },
+      () => { ed.log('단축키와 마우스 설정을 저장했습니다.'); buildRibbon(); applyPrefs(); },
       text => { saveBinary('ezcad.pgp', 'pgp', 'PGP', new TextEncoder().encode(text)); },
       async () => { const f = await openFileDialog(['pgp', 'txt'], '단축키 파일'); return f ? new TextDecoder().decode(f.bytes) : null; },
+      prefs,
     );
   },
 });
@@ -537,6 +553,7 @@ function refreshLayerUi() {
 function startCommand(def: CmdDef) {
   if (ed.busy) { ed.escape(); setTimeout(() => startCommand(def), 0); return; }
   lastCmd = ['UNDO', 'REDO', 'ZOOMEXTENTS'].includes(def.name) ? lastCmd : def;
+  if (!['UNDO', 'REDO', 'GRIP'].includes(def.name)) { recentCmds = [def, ...recentCmds.filter(c => c.name !== def.name)].slice(0, 6); }
   runCommand(ed, def);
   ed.onChange();
   canvas.focus();
@@ -663,6 +680,72 @@ registerCommand({
   },
 });
 
+// ---------------- right click (OPTIONS > 사용자 기본 설정) ----------------
+let rcDown: { t: number; x: number; y: number } | null = null;
+const cmdItem = (name: string, label?: string): MenuItem => {
+  const d = findCommand(name);
+  return { label: label ?? d?.ko ?? name, hint: name, fn: () => { if (d) startCommand(d); }, disabled: !d };
+};
+function rightClick(x: number, y: number, long: boolean) {
+  closeMenu();
+  const mode = ed.busy ? 'cmd' : ed.ov.selection.size ? 'edit' : 'idle';
+  const wantMenu = prefs.rcTime ? long : mode === 'cmd' ? prefs.rcCmd === 'menu' : mode === 'edit' ? prefs.rcEdit === 'menu' : prefs.rcIdle === 'menu';
+  if (!wantMenu) {
+    if (mode === 'cmd') { ed.feedText(''); return; }
+    if (mode === 'edit' && !prefs.rcTime && prefs.rcEdit === 'clear') { ed.ov.selection.clear(); ed.onChange(); ed.redraw(); return; }
+    if (mode === 'idle' && !prefs.rcTime && prefs.rcIdle === 'none') return;
+    if (lastCmd) startCommand(lastCmd); else submitCmdLine();
+    return;
+  }
+  const items: MenuItem[] = [];
+  if (mode === 'cmd') {
+    items.push({ label: 'Enter', fn: () => ed.feedText('') }, { label: '취소', hint: 'Esc', fn: () => ed.escape() });
+    const kws = ed.keywords;
+    if (kws.length) { items.push('-'); for (const k of kws) items.push({ label: k, fn: () => ed.feedText(k) }); }
+    items.push('-');
+    const snaps: [SnapKind, string][] = [['end', '끝점'], ['mid', '중간점'], ['int', '교차점'], ['cen', '중심'], ['quad', '사분점'], ['tan', '접점'], ['per', '수직'], ['nea', '근처점'], ['ins', '삽입점']];
+    for (const [k, l] of snaps) items.push({ label: `스냅 재지정: ${l}`, fn: () => { ed.snapOverride = k; ed.log(`다음 점 하나만 ${l} 스냅`); } });
+    items.push('-', { label: '초점이동 (휠 버튼 끌기)', disabled: true }, cmdItem('ZOOMEXTENTS', '줌 범위'));
+  } else if (mode === 'edit') {
+    if (lastCmd) items.push({ label: `반복: ${lastCmd.ko}`, hint: lastCmd.name, fn: () => startCommand(lastCmd!) }, '-');
+    for (const n of ['ERASE', 'MOVE', 'COPY', 'ROTATE', 'SCALE', 'MIRROR', 'OFFSET', 'ARRAY']) items.push(cmdItem(n));
+    items.push('-', cmdItem('CUTCLIP'), cmdItem('COPYCLIP'), cmdItem('COPYBASE'), '-', cmdItem('PROPERTIES'), cmdItem('MATCHPROP'), cmdItem('GROUP'), cmdItem('UNGROUP'), cmdItem('EXPLODE'), cmdItem('DRAWORDER'), '-',
+      cmdItem('QSELECT'), { label: '선택 해제', hint: 'Esc', fn: () => { ed.ov.selection.clear(); ed.onChange(); ed.redraw(); } });
+  } else {
+    if (lastCmd) items.push({ label: `반복: ${lastCmd.ko}`, hint: lastCmd.name, fn: () => startCommand(lastCmd!) });
+    const rec = recentCmds.filter(c => c !== lastCmd).slice(0, 5);
+    for (const c of rec) items.push({ label: `최근: ${c.ko}`, hint: c.name, fn: () => startCommand(c) });
+    if (items.length) items.push('-');
+    items.push(cmdItem('UNDO', '실행 취소'), cmdItem('REDO', '다시 실행'), '-', cmdItem('PASTECLIP'), cmdItem('PASTEORIG'), '-', cmdItem('ZOOMEXTENTS', '줌 범위'), cmdItem('3DORBIT'), '-',
+      cmdItem('SELECTALL'), cmdItem('QSELECT'), cmdItem('FIND'), '-', cmdItem('DSETTINGS', '제도 설정…'), cmdItem('OPTIONS', '옵션…'));
+  }
+  showMenu(x, y, items);
+}
+
+// ---------------- autosave (OPTIONS > 열기 및 저장) ----------------
+let lastAutosave = Date.now();
+setInterval(() => {
+  if (!prefs.autosaveMin || Date.now() - lastAutosave < prefs.autosaveMin * 60000) return;
+  lastAutosave = Date.now();
+  const dirty = docs.filter(doc => (doc === cur ? ed.dirty : doc.dirty));
+  if (!dirty.length) return;
+  try {
+    const doc = dirty.includes(cur) ? cur : dirty[0];
+    localStorage.setItem('ezcad.autosave', JSON.stringify({ name: (doc === cur ? ed.fileName : doc.fileName) ?? '도면', time: Date.now(), dxf: exportDxf(doc === cur ? ed.d : doc.d) }));
+  } catch { /* storage full: skip */ }
+}, 30000);
+registerCommand({
+  name: 'AUTOSAVERESTORE', ko: '자동 저장 복구', aliases: ['RECOVERAUTOSAVE', 'DRAWINGRECOVERY'], fn: async () => {
+    const s = localStorage.getItem('ezcad.autosave');
+    if (!s) { ed.log('자동 저장본이 없습니다.'); return; }
+    const a = JSON.parse(s) as { name: string; time: number; dxf: string };
+    const when = new Date(a.time).toLocaleString();
+    const r = await dialog('자동 저장 복구', `${a.name} (${when}) 자동 저장본을 새 탭으로 엽니다.`, ['열기', '취소']);
+    if (r.btn !== 0) return;
+    await openDrawing({ name: `${a.name.replace(/\.(dwg|dxf)$/i, '')}-복구.dxf`, path: null, bytes: new TextEncoder().encode(a.dxf) });
+  },
+});
+
 // ---------------- mouse ----------------
 const activeViewport = () => (ed.d.space && ed.ov.activeVp ? (ed.d.ents.find(e => e.id === ed.ov.activeVp && e.type === 'viewport') as ViewportEnt | undefined) ?? null : null);
 let panning: { x: number; y: number } | null = null;
@@ -673,19 +756,22 @@ canvas.addEventListener('mousedown', ev => {
   if (ev.button === 1) {
     ev.preventDefault();
     const now = Date.now();
-    if (now - lastMiddle < 350) { ed.view.zoomExtents(ed.d); ed.redraw(); }
+    if (prefs.middleDblExtents && now - lastMiddle < 350) { ed.view.zoomExtents(ed.d); ed.redraw(); }
     lastMiddle = now;
     panning = { x, y };
     return;
   }
   if (ev.button === 0) ed.click(x, y, ev.shiftKey);
   if (ev.button === 2) {
-    // right click = Enter (AutoCAD default)
-    if (ed.busy) ed.feedText(''); else if (lastCmd && !ed.ov.selection.size) startCommand(lastCmd); else submitCmdLine();
+    if (prefs.rcTime) rcDown = { t: Date.now(), x: ev.clientX, y: ev.clientY };
+    else rightClick(ev.clientX, ev.clientY, false);
   }
   canvas.focus();
 });
-window.addEventListener('mouseup', ev => { if (ev.button === 1) panning = null; });
+window.addEventListener('mouseup', ev => {
+  if (ev.button === 1) panning = null;
+  if (ev.button === 2 && rcDown) { const long = Date.now() - rcDown.t >= prefs.rcLongMs; const { x, y } = rcDown; rcDown = null; rightClick(x, y, long); }
+});
 canvas.addEventListener('mousemove', ev => {
   const r = rect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
   const avp = panning && activeViewport();
@@ -700,7 +786,8 @@ canvas.addEventListener('mouseleave', () => { ed.ov.cursor = null; ed.ov.snap = 
 canvas.addEventListener('wheel', ev => {
   ev.preventDefault();
   const r = rect();
-  const f = ev.ctrlKey ? Math.exp(-ev.deltaY * 0.01) : Math.exp(-Math.sign(ev.deltaY) * Math.min(Math.abs(ev.deltaY), 100) * 0.0025);
+  const dy = prefs.wheelReverse ? -ev.deltaY : ev.deltaY;
+  const f = ev.ctrlKey ? Math.exp(-dy * 0.01) : Math.exp(-Math.sign(dy) * Math.min(Math.abs(dy), 100) * 0.0025 * prefs.wheelSpeed);
   const avp = activeViewport();
   if (avp) {
     zoomViewport(avp, ed.view.toWorld(ev.clientX - r.left, ev.clientY - r.top), f);
@@ -771,7 +858,7 @@ canvas.addEventListener('contextmenu', ev => ev.preventDefault());
 
 // double-click a symbol/block to edit its attributes (tag, spec, ...)
 canvas.addEventListener('dblclick', async ev => {
-  if (ed.busy) return;
+  if (ed.busy || !prefs.dblclickEdit) return;
   const r = rect();
   if (ed.d.space) {
     ed.cancelWindow();
@@ -894,6 +981,7 @@ registerClipboardCommands();
 registerMoreCommands();
 registerAdvancedCommands();
 registerSolidCommands();
+registerMechanicalCommands();
 setup3d($('#canvaswrap'), () => ed);
 registerStyleCommands(() => { refreshLayerUi(); props?.refresh(); });
 registerLayoutCommands({ ed: () => ed, changed: () => ed.onChange() });

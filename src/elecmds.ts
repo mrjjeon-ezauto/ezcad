@@ -3,6 +3,7 @@ import type { Editor } from './editor';
 import type { Entity, InsertEnt, Pt } from './model';
 import { BYLAYER } from './model';
 import { registerCommand } from './commands';
+import { registerIcon } from './icons';
 import { arcPoints, TAU, entBox, boxValid } from './geom';
 import {
   SYMBOLS, symbolByKind, ensureSymbolBlock, nextTag, coilTags, numberWires, addJunctionDots, makeLadder,
@@ -253,7 +254,38 @@ export function registerElectricalCommands(openPalette: () => void) {
   registerCommand({ name: 'IOLIST', ko: 'I/O 리스트', aliases: ['IO'], fn: IOLIST });
   registerCommand({ name: 'CROSSREF', ko: '교차 참조', aliases: ['XR'], fn: CROSSREF });
   registerCommand({ name: 'TITLEBLOCK', ko: '도곽', aliases: ['TB'], fn: TITLEBLOCK });
+  // one command (and ribbon button with its own drawing) per symbol
+  for (const s of SYMBOLS) {
+    if (s.kind === 'DOT') continue;
+    registerCommand({ name: symbolCmd(s.kind), ko: s.ko, aliases: [], fn: async ed => insertSymbol(ed, s) });
+    registerIcon(symbolCmd(s.kind), symbolIcon(s));
+  }
 }
+
+// ---------------- ribbon buttons for each symbol ----------------
+/** Symbol drawing fitted into the 24×24 icon box. */
+export function symbolIcon(s: SymbolDef): string {
+  const segs: Pt[][] = [], fills: Pt[][] = [], texts: { p: Pt; h: number; t: string }[] = [];
+  for (const e of s.ents) {
+    switch (e.type) {
+      case 'line': segs.push([e.p1, e.p2]); break;
+      case 'circle': segs.push(arcPoints(e.c, e.r, 0, TAU, 32)); break;
+      case 'arc': segs.push(arcPoints(e.c, e.r, e.a1, e.a2, 16)); break;
+      case 'poly': segs.push(e.closed ? [...e.pts, e.pts[0]] : e.pts); break;
+      case 'fill': for (const l of e.loops) fills.push(l); break;
+      case 'text': texts.push({ p: e.p, h: e.h, t: e.text }); break;
+      default: break;
+    }
+  }
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  for (const p of [...segs.flat(), ...fills.flat()]) { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); }
+  const k = 20 / Math.max(x2 - x1, y2 - y1, 6), cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
+  const X = (p: Pt) => `${(12 + (p.x - cx) * k).toFixed(1)} ${(12 - (p.y - cy) * k).toFixed(1)}`;
+  const d = (pts: Pt[]) => `M${pts.map(X).join('L')}`;
+  return segs.map(p => `<path d="${d(p)}"/>`).join('') + fills.map(p => `<path d="${d(p)}Z" fill="currentColor"/>`).join('')
+    + texts.map(t => { const [x, y] = X(t.p).split(' '); return `<text x="${x}" y="${y}" font-size="${(t.h * k * 1.15).toFixed(1)}" text-anchor="middle" fill="currentColor" stroke="none" font-family="sans-serif">${t.t}</text>`; }).join('');
+}
+export const symbolCmd = (kind: string) => `S_${kind}`;
 
 // ---------------- palette ----------------
 /** Small SVG preview of a symbol. */

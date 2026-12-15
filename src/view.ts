@@ -39,6 +39,16 @@ export class View {
   bg = '#212830';
   /** WIPEOUT frames visible (WIPEOUT F). */
   showWipeFrame = true;
+  /** Display options (OPTIONS): crosshair size in % of the view, colours, pick box and grip sizes in px. */
+  crossPct = 5;
+  crossColor = '#ffffff';
+  pickbox = 4.5;
+  gripSize = 4;
+  gripColor = '#3c78ff';
+  selColor = '#4da3ff';
+  markerColor = '#2dff6a';
+  markerSize = 7;
+  hoverHighlight = true;
   private ctx: CanvasRenderingContext2D;
   dpr = 1;
 
@@ -102,7 +112,7 @@ export class View {
 
     for (const e of d.ents) {
       if (!d.isVisible(e)) continue;
-      const sel = ov.selection.has(e.id), hov = ov.hover === e.id;
+      const sel = ov.selection.has(e.id), hov = this.hoverHighlight && ov.hover === e.id;
       this.drawEnt(d, e, IDENT, 7, sel ? 'sel' : hov ? 'hover' : null);
     }
     for (const e of ov.preview) this.drawEnt(d, e, IDENT, 7, 'preview');
@@ -195,7 +205,7 @@ export class View {
     const c = this.ctx;
     c.setLineDash([]);
     c.lineWidth = 1;
-    if (mode === 'sel') { c.strokeStyle = '#4da3ff'; c.fillStyle = '#4da3ff'; c.setLineDash([6, 3]); c.lineWidth = 1.5; }
+    if (mode === 'sel') { c.strokeStyle = this.selColor; c.fillStyle = this.selColor; c.setLineDash([6, 3]); c.lineWidth = 1.5; }
     else if (mode === 'hover') { c.strokeStyle = color; c.fillStyle = color; c.lineWidth = 2.5; }
     else if (mode === 'preview') { c.strokeStyle = '#ffd24d'; c.fillStyle = '#ffd24d'; c.setLineDash([4, 3]); }
     else { c.strokeStyle = color; c.fillStyle = color; }
@@ -317,16 +327,17 @@ export class View {
   private drawGrips(d: Drawing, sel: Set<number>) {
     const c = this.ctx;
     c.setLineDash([]);
-    c.fillStyle = '#3c78ff';
+    c.fillStyle = this.gripColor;
     c.strokeStyle = '#ffffff';
+    const g2 = this.gripSize;
     let n = 0;
     for (const e of d.ents) {
       if (!sel.has(e.id)) continue;
       if (++n > 300) break;
       for (const g of gripPoints(e)) {
         const s = this.toScreen(g);
-        c.fillRect(s.x - 4, s.y - 4, 8, 8);
-        c.strokeRect(s.x - 4, s.y - 4, 8, 8);
+        c.fillRect(s.x - g2, s.y - g2, g2 * 2, g2 * 2);
+        c.strokeRect(s.x - g2, s.y - g2, g2 * 2, g2 * 2);
       }
     }
   }
@@ -359,9 +370,9 @@ export class View {
   }
 
   private drawSnap(sn: { p: Pt; kind: string }) {
-    const c = this.ctx, s = this.toScreen(sn.p), r = 7;
+    const c = this.ctx, s = this.toScreen(sn.p), r = this.markerSize;
     c.save();
-    c.strokeStyle = '#2dff6a'; c.lineWidth = 2; c.setLineDash([]);
+    c.strokeStyle = this.markerColor; c.lineWidth = 2; c.setLineDash([]);
     c.beginPath();
     switch (sn.kind) {
       case 'end': c.rect(s.x - r, s.y - r, 2 * r, 2 * r); break;
@@ -376,7 +387,7 @@ export class View {
       default: c.rect(s.x - r, s.y - r, 2 * r, 2 * r);
     }
     c.stroke();
-    c.font = '11px sans-serif'; c.fillStyle = '#2dff6a';
+    c.font = '11px sans-serif'; c.fillStyle = this.markerColor;
     const label: Record<string, string> = SNAP_LABELS;
     c.fillText(label[sn.kind] ?? sn.kind, s.x + 10, s.y + 18);
     c.restore();
@@ -385,14 +396,14 @@ export class View {
   private drawCursor(p: Pt, picking: boolean) {
     const c = this.ctx, s = this.toScreen(p);
     c.save();
-    c.strokeStyle = '#ffffff'; c.lineWidth = 1; c.setLineDash([]);
+    c.strokeStyle = this.crossColor; c.lineWidth = 1; c.setLineDash([]);
     c.beginPath();
     if (!picking) {
-      const L = 40;
+      const L = this.crossPct >= 100 ? Math.max(this.w, this.h) * 2 : Math.max(8, (Math.max(this.w, this.h) * this.crossPct) / 200);
       c.moveTo(s.x - L, s.y + 0.5); c.lineTo(s.x + L, s.y + 0.5);
       c.moveTo(s.x + 0.5, s.y - L); c.lineTo(s.x + 0.5, s.y + L);
     }
-    c.rect(s.x - 4.5, s.y - 4.5, 9, 9);
+    c.rect(s.x - this.pickbox, s.y - this.pickbox, this.pickbox * 2, this.pickbox * 2);
     c.stroke();
     c.restore();
   }

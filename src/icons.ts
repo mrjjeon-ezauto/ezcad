@@ -136,6 +136,22 @@ const I: Record<string, string> = {
   VIEWFRONT: '<rect x="5" y="6" width="14" height="12"/><path d="M5 6l3-3h14l-3 3M19 18l3-3V3" stroke-opacity=".35"/>',
   VIEWBASE: '<rect x="3" y="13" width="8" height="8"/><rect x="3" y="3" width="8" height="8"/><rect x="13" y="13" width="8" height="8"/><path d="M14 4l3.5-1.5L21 4v4l-3.5 1.5L14 8z"/>',
   FLATSHOT: '<path d="M4 8l6-3 6 3v6l-6 3-6-3z"/><path d="M14 19h7M17.5 14v8" /><path d="M16 4l4 0 0 4" stroke-dasharray="1.5 1.5"/>',
+  MBOLT: '<path d="M3 7h5v10H3z"/><path d="M3 10h5M3 14h5"/><path d="M8 9h11l2 2v2l-2 2H8"/><path d="M13 9.5v5M15 9.5v5M17 9.5v5" stroke-width="1"/>',
+  MSCREW: '<path d="M3 7h6v10H3z"/><path d="M4.5 10.5h2.5v3H4.5z"/><path d="M9 9.5h10l2 2v1l-2 2H9"/><path d="M14 10v4M16 10v4M18 10v4" stroke-width="1"/>',
+  MNUT: '<path d="M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9z"/><circle cx="12" cy="12" r="3.6"/>',
+  MWASHER: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/>',
+  MHOLE: '<circle cx="12" cy="12" r="5"/><path d="M12 5.5a6.5 6.5 0 1 1-6.5 6.5" stroke-width="1" /><path d="M2 12h20M12 2v20" stroke-dasharray="3 1.5 1 1.5" stroke-width="1"/>',
+  MBEARING: '<circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="5.2" r="1.6"/><circle cx="12" cy="18.8" r="1.6"/><circle cx="5.2" cy="12" r="1.6"/><circle cx="18.8" cy="12" r="1.6"/>',
+  CENTERMARK: '<circle cx="12" cy="12" r="6.5"/><path d="M2 12h4M9 12h6M18 12h4M12 2v4M12 9v6M12 18v4"/>',
+  CENTERLINE: '<path d="M3 6h18M3 18h18"/><path d="M2 12h5M9 12h2M13 12h5M20 12h2"/>',
+  TOLERANCE: '<rect x="2" y="7" width="20" height="10"/><path d="M8 7v10M15 7v10"/><path d="M3.5 14.5l2.4-5M6 14.5l2-4.5" stroke-width="1.3"/><path d="M10 12h3.5M17 10v4.5h2.5" stroke-width="1.3"/>',
+  DATUM: '<rect x="7" y="3" width="10" height="9"/><path d="M12 12v4"/><path d="M8.5 21h7L12 16z" fill="currentColor"/><path d="M10 10l2-5 2 5M10.8 8.3h2.4" stroke-width="1.2"/>',
+  ROUGHNESS: '<path d="M3 13l4 7 8-15h7"/><path d="M5.3 13H10"/>',
+  WELD: '<path d="M3 21l8-8h11"/><path d="M3 21l1-3.2M3 21l3.2-1"/><path d="M14 13v-5l5 5" fill="currentColor" fill-opacity=".3"/>',
+  BALLOON: '<circle cx="15" cy="9" r="6"/><path d="M11 13.5L4 20"/><circle cx="4" cy="20" r="1.2" fill="currentColor"/><path d="M14 7l1.3-1v6" stroke-width="1.3"/>',
+  SECTIONMARK: '<path d="M3 4v6M21 14v6" stroke-width="3"/><path d="M3 10l18 4" stroke-dasharray="4 2 1 2" stroke-width="1"/><path d="M3 4h6M7 2l2 2-2 2M21 20h-6M17 18l-2 2 2 2"/>',
+  DRAWFRAME: '<rect x="2" y="3" width="20" height="18"/><rect x="4" y="5" width="16" height="14" stroke-width="1"/><path d="M11 15h9M11 17h9M11 15v4M15 15v4" stroke-width="1"/>',
+  PARTSLIST: '<rect x="3" y="3" width="18" height="18"/><path d="M3 8h18M3 13h18M3 18h18M7 3v18M14 3v18"/>',
   ATTSYNC: '<path d="M4 12a8 8 0 0 1 14-5.3L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-14 5.3L4 15"/><path d="M4 20v-5h5"/>',
   WBLOCK: '<rect x="4" y="4" width="10" height="10"/><path d="M14 14l6 6M20 15v5h-5"/>',
   NEWLAYOUT: '<rect x="3" y="5" width="15" height="12" rx="1"/><path d="M6 14h4M20 14v6M17 17h6"/>',
@@ -159,6 +175,9 @@ const I: Record<string, string> = {
   UNDO: '<path d="M9 7L4 12l5 5"/><path d="M4 12h11a5 5 0 0 1 0 10h-3"/>',
   REDO: '<path d="M15 7l5 5-5 5"/><path d="M20 12H9a5 5 0 0 0 0 10h3"/>',
 };
+
+/** Add an icon at run time (electrical symbols draw their own). */
+export function registerIcon(name: string, inner: string) { I[name] = inner; }
 
 export function icon(name: string): string {
   return `<svg viewBox="0 0 24 24">${I[name] ?? '<rect x="5" y="5" width="14" height="14"/>'}</svg>`;

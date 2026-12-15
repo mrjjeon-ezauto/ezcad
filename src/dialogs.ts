@@ -1,6 +1,7 @@
 // Modal dialogs: plot settings and shortcut editor.
 import { PAPERS } from './plot';
 import { COMMANDS } from './commands';
+import { rightClickHtml, readPrefFields, savePrefs, type Prefs } from './options';
 import { keyMap, getDefaultAliases, saveShortcuts, resetShortcuts, keyString, toPgp, fromPgp, DEFAULT_KEYS } from './shortcuts';
 
 export function modal(html: string, width = 460, onClose?: () => void): { box: HTMLDivElement; close: () => void } {
@@ -86,7 +87,7 @@ export function plotDialog(): Promise<PlotDialogResult | null> {
 }
 
 /** Shortcut editor: command aliases (AutoCAD acad.pgp style) and Ctrl/Cmd key shortcuts. */
-export function shortcutDialog(onSaved: () => void, exportText: (text: string) => void, importText: () => Promise<string | null>) {
+export function shortcutDialog(onSaved: () => void, exportText: (text: string) => void, importText: () => Promise<string | null>, prefs?: Prefs) {
   const cmds = [...COMMANDS].sort((a, b) => a.name.localeCompare(b.name));
   const keyRows = () => Object.entries(keyMap);
   const { box, close } = modal(`
@@ -95,6 +96,7 @@ export function shortcutDialog(onSaved: () => void, exportText: (text: string) =
     <div class="sc-scroll"><table class="sc"><thead><tr><th>명령</th><th>기능</th><th>별칭</th><th>기본값</th></tr></thead><tbody class="al"></tbody></table></div>
     <h4>키보드 단축키 <span class="hint">(맥에서는 Ctrl 대신 ⌘ 도 됩니다)</span></h4>
     <div class="sc-scroll short"><table class="sc"><thead><tr><th>키</th><th>명령</th><th></th></tr></thead><tbody class="ky"></tbody></table></div>
+    ${prefs ? `<div class="optdlg">${rightClickHtml(prefs)}</div>` : ''}
     <div class="row left"><button data-a="addkey">키 추가</button><button data-a="export">내보내기 (.pgp)</button><button data-a="import">가져오기</button><button data-a="reset">AutoCAD 기본값으로</button></div>
     <div class="row"><button class="primary" data-a="save">저장</button><button data-a="cancel">취소</button></div>`, 640);
   const al = box.querySelector('tbody.al')!;
@@ -168,6 +170,7 @@ export function shortcutDialog(onSaved: () => void, exportText: (text: string) =
           const cf = conflicts(aliases);
           if (cf.length) { alertBox(box, '같은 별칭이 여러 명령에 지정되어 있습니다: ' + cf.join(', ')); return; }
           saveShortcuts(aliases, keys);
+          if (prefs) { readPrefFields(box, prefs); savePrefs(prefs); }
           close();
           onSaved();
           break;
