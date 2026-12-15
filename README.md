@@ -15,7 +15,9 @@ npm test             # 단위 테스트
 
 ## 릴리스
 1. `node scripts/bump.mjs X.Y.Z` 로 버전 올리기 → 커밋, 푸시
-2. ezcad-releases 의 `release.json` 에 version, ref(커밋), notes 기록 → 푸시하면 윈도우/맥 설치파일이 빌드되어 릴리스에 올라가고, 설치된 앱이 실행 시 자동 업데이트합니다.
+2. Actions의 "Release installers" 워크플로 실행 → 윈도우/맥 설치파일이 이 저장소의 릴리스 vX.Y.Z에 첨부됨
+3. 설치파일을 받아 `node scripts/publish.mjs X.Y.Z <폴더> <ezcad-releases 경로> <서명키>` 로 서명하고 ezcad-releases에 커밋·푸시
+   → 설치된 앱이 `latest.json`을 보고 자동 업데이트
 
 ## 구조
 - `src/model.ts` 도면 데이터(객체, 도면층, 블록, 실행취소)
