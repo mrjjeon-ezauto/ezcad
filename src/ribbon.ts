@@ -17,13 +17,14 @@ export interface Tab { id: string; title: string; panels: Panel[] }
 export const TABS: Tab[] = [
   {
     id: 'home', title: '홈', panels: [
-      { title: '그리기', large: ['LINE', 'PLINE', 'CIRCLE', 'ARC'], small: ['RECTANG', 'POLYGON', 'POINT'], more: ['TEXT'] },
-      { title: '수정', large: ['MOVE', 'COPY'], small: ['ROTATE', 'MIRROR', 'SCALE', 'TRIM', 'EXTEND', 'OFFSET'], more: ['FILLET', 'EXPLODE', 'ERASE', 'CHPROP'] },
-      { title: '주석', large: ['TEXT'], small: ['DIMLINEAR', 'DIMALIGNED'] },
-      { title: '도면층', custom: undefined },
+      { title: '그리기', large: ['LINE', 'PLINE', 'CIRCLE', 'ARC'], small: ['RECTANG', 'POLYGON', 'ELLIPSE', 'HATCH', 'SPLINE', 'POINT'], more: ['XLINE', 'RAY', 'DONUT', 'REVCLOUD', 'DIVIDE', 'MEASURE'] },
+      { title: '수정', large: ['MOVE', 'COPY', 'STRETCH'], small: ['ROTATE', 'MIRROR', 'SCALE', 'TRIM', 'EXTEND', 'OFFSET', 'FILLET', 'CHAMFER', 'ARRAY'], more: ['BREAK', 'BREAKATPOINT', 'JOIN', 'EXPLODE', 'LENGTHEN', 'ERASE', 'DRAWORDER'] },
+      { title: '주석', large: ['TEXT', 'DIMLINEAR'], small: ['MTEXT', 'LEADER', 'DIMRADIUS'], more: ['DIMALIGNED', 'DIMDIAMETER', 'DIMANGULAR', 'DIMCONTINUE', 'DIMBASELINE', 'TEXTEDIT'] },
+      { title: '도면층', small: ['LAYOFF', 'LAYISO', 'LAYON'], more: ['LAYLCK', 'LAYULK', 'LAYCUR', 'LAYMCUR', 'LAYMCH'] },
       { title: '블록', large: ['INSERT'], small: ['BLOCK', 'ATTEDIT'] },
+      { title: '특성', large: ['MATCHPROP'], small: ['CHPROP', 'LIST'] },
       { title: '클립보드', large: ['PASTECLIP'], small: ['COPYCLIP', 'CUTCLIP', 'COPYBASE'], more: ['PASTEORIG'] },
-      { title: '유틸리티', small: ['DIST', 'ID', 'SELECTALL'], more: ['ZOOM', 'ZOOMEXTENTS'] },
+      { title: '유틸리티', small: ['DIST', 'AREA', 'ID'], more: ['SELECTALL', 'ZOOM', 'ZOOMEXTENTS', 'PAN'] },
     ],
   },
   {
@@ -35,8 +36,10 @@ export const TABS: Tab[] = [
   },
   {
     id: 'annotate', title: '주석', panels: [
-      { title: '문자', large: ['TEXT'] },
-      { title: '치수', large: ['DIMLINEAR'], small: ['DIMALIGNED'] },
+      { title: '문자', large: ['MTEXT', 'TEXT'], small: ['TEXTEDIT'] },
+      { title: '치수', large: ['DIMLINEAR'], small: ['DIMALIGNED', 'DIMRADIUS', 'DIMDIAMETER', 'DIMANGULAR', 'DIMCONTINUE', 'DIMBASELINE'] },
+      { title: '지시선', large: ['LEADER'] },
+      { title: '마크업', large: ['REVCLOUD', 'HATCH'] },
       { title: '표 · 도곽', large: ['TITLEBLOCK'], small: ['BOM', 'IOLIST', 'CROSSREF'] },
     ],
   },
@@ -56,9 +59,10 @@ export const TABS: Tab[] = [
   },
   {
     id: 'view', title: '보기', panels: [
-      { title: '탐색', large: ['ZOOMEXTENTS'], small: ['ZOOM'] },
+      { title: '탐색', large: ['ZOOMEXTENTS', 'PAN'], small: ['ZOOM', 'REGEN'] },
       { title: '도면', large: ['NEW'], small: ['NEXTDOC', 'PREVDOC', 'CLOSE'], more: ['CLOSEALL'] },
       { title: '화면', large: ['CLEANSCREEN'], small: ['RIBBON', 'COMMANDLINE', 'LAYER'], more: ['SYMPALETTE'] },
+      { title: '조회', large: ['LIST'], small: ['DIST', 'AREA', 'ID'] },
       { title: '도구', large: ['ALIASEDIT', 'OPTIONS'], small: ['HELP', 'ABOUT'] },
     ],
   },
