@@ -21,10 +21,16 @@ export interface ArcEnt extends Base { type: 'arc'; c: Pt; r: number; a1: number
 export interface PolyEnt extends Base { type: 'poly'; pts: Pt[]; bulges: number[]; closed: boolean }
 export interface TextEnt extends Base {
   type: 'text'; p: Pt; h: number; rot: number; text: string;
+  /** Marks generated text, e.g. 'wireno' for wire number labels. */
+  role?: string;
   /** 0 left, 1 center, 2 right (horizontal alignment). */
   align: 0 | 1 | 2;
 }
-export interface InsertEnt extends Base { type: 'insert'; name: string; p: Pt; sx: number; sy: number; rot: number }
+export interface InsertEnt extends Base {
+  type: 'insert'; name: string; p: Pt; sx: number; sy: number; rot: number;
+  /** Attribute values by tag (e.g. TAG, SPEC). */
+  attrs?: Record<string, string>;
+}
 export interface PointEnt extends Base { type: 'point'; p: Pt }
 /** Ellipse: center, major axis vector, ratio minor/major, param range. */
 export interface EllipseEnt extends Base { type: 'ellipse'; c: Pt; major: Pt; ratio: number; t1: number; t2: number }
@@ -52,10 +58,25 @@ export interface Layer {
   linetype: string;
 }
 
+export interface AttDef {
+  tag: string;
+  prompt: string;
+  /** Position in block coordinates. */
+  p: Pt;
+  h: number;
+  align: 0 | 1 | 2;
+  def: string;
+  /** Hidden attributes are stored but not drawn. */
+  hidden?: boolean;
+}
+
 export interface Block {
   name: string;
   base: Pt;
   ents: Entity[];
+  attdefs?: AttDef[];
+  /** Connection points (wire snap) in block coordinates. */
+  conns?: Pt[];
 }
 
 export class Drawing {
@@ -109,6 +130,8 @@ export class Drawing {
   // ---- undo/redo via snapshots ----
   private undoStack: string[] = [];
   private redoStack: string[] = [];
+
+  undoCount(): number { return this.undoStack.length; }
 
   snapshot(): string {
     return JSON.stringify({ ents: this.ents, layers: this.layers, blocks: [...this.blocks.values()], cl: this.currentLayer });

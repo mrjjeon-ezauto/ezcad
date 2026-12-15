@@ -16,7 +16,16 @@ export const DEFAULT_KEYS: Record<string, string> = {
   'Ctrl+A': 'SELECTALL',
   'Ctrl+1': 'CHPROP',
   'Delete': 'ERASE',
+  'Ctrl+C': 'COPYCLIP',
+  'Ctrl+X': 'CUTCLIP',
+  'Ctrl+V': 'PASTECLIP',
+  'Ctrl+Shift+C': 'COPYBASE',
+  'Ctrl+Shift+V': 'PASTEORIG',
+  'Ctrl+W': 'CLOSE',
+  'Ctrl+F4': 'CLOSE',
 };
+
+const ADDED_LATER = ['Ctrl+C', 'Ctrl+X', 'Ctrl+V', 'Ctrl+Shift+C', 'Ctrl+Shift+V', 'Ctrl+W', 'Ctrl+F4'];
 
 let defaultAliases: Record<string, string[]> | null = null;
 export let keyMap: Record<string, string> = { ...DEFAULT_KEYS };
@@ -29,6 +38,8 @@ export function initShortcuts() {
   const s: Stored = JSON.parse(localStorage.getItem(KEY) || '{}');
   for (const c of COMMANDS) c.aliases = [...(s.aliases?.[c.name] ?? defaultAliases[c.name] ?? c.aliases)];
   keyMap = { ...(s.keys ?? DEFAULT_KEYS) };
+  // keys added in later versions also reach users who saved their own key map earlier
+  if (s.keys) for (const k of ADDED_LATER) if (!(k in keyMap)) keyMap[k] = DEFAULT_KEYS[k];
 }
 
 export function getDefaultAliases(name: string): string[] {

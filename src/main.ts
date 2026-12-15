@@ -8,6 +8,7 @@ import { fmtNum } from './geom';
 import { plotPdf, extents, type PlotOptions } from './plot';
 import { importPdfPage, pdfPageCount } from './pdfimport';
 import { plotDialog, shortcutDialog } from './dialogs';
+import { registerClipboardCommands } from './clipboard';
 import { initShortcuts, keyMap, keyString } from './shortcuts';
 import * as pdfjs from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -89,29 +90,115 @@ function updateTitle() {
   const name = ed.fileName ?? '도면1.dwg';
   $('#doctitle').textContent = `${name}${ed.dirty ? ' *' : ''}`;
   setWindowTitle(`EZCAD v${VERSION} - ${name}${ed.dirty ? ' *' : ''}`);
+  renderTabs();
 }
 
-// ---------------- file commands ----------------
+// ---------------- documents (tabs) ----------------
+// Several drawings can be open at once, one tab each. The editor works on the active one;
+// the clipboard (Ctrl+C / Ctrl+V) is shared so objects can be copied between drawings.
+interface Doc {
+  uid: number;
+  d: Drawing;
+  fileName: string | null;
+  path: string | null;
+  dirty: boolean;
+  view: { ox: number; oy: number; scale: number } | null;
+  selection: Set<number>;
+}
+let docSeq = 0;
+let untitled = 0;
+const docs: Doc[] = [];
+let cur: Doc;
 let currentPath: string | null = null;
+
+function newDoc(d = new Drawing(), fileName: string | null = null, path: string | null = null): Doc {
+  return { uid: ++docSeq, d, fileName: fileName ?? `도면${++untitled}.dwg`, path, dirty: false, view: null, selection: new Set() };
+}
+
+/** Copy the editor's state into the active doc record. */
+function stashDoc() {
+  if (!cur) return;
+  cur.d = ed.d; cur.fileName = ed.fileName; cur.path = currentPath; cur.dirty = ed.dirty;
+  cur.view = { ox: ed.view.ox, oy: ed.view.oy, scale: ed.view.scale };
+  cur.selection = ed.ov.selection;
+}
+
+function activate(doc: Doc) {
+  if (ed.busy) ed.escape();
+  if (cur && cur !== doc) stashDoc();
+  cur = doc;
+  ed.d = doc.d; ed.fileName = doc.fileName; currentPath = doc.path; ed.dirty = doc.dirty;
+  ed.ov.selection = doc.selection; ed.ov.preview = []; ed.ov.hover = null; ed.ov.snap = null;
+  if (doc.view) { ed.view.ox = doc.view.ox; ed.view.oy = doc.view.oy; ed.view.scale = doc.view.scale; }
+  else if (doc.d.ents.length) ed.view.zoomExtents(doc.d);
+  else ed.view.zoomBox({ x1: 0, y1: 0, x2: 420, y2: 297 });
+  ed.onChange();
+  ed.redraw();
+  canvas.focus();
+}
+
+function renderTabs() {
+  if (cur) { cur.fileName = ed.fileName; cur.dirty = ed.dirty; }
+  const bar = $('#doctabs');
+  bar.innerHTML = '';
+  for (const doc of docs) {
+    const t = document.createElement('div');
+    t.className = 'tab' + (doc === cur ? ' active' : '');
+    t.title = doc.path ?? doc.fileName ?? '';
+    const name = document.createElement('span');
+    name.textContent = `${doc.fileName}${doc.dirty ? ' *' : ''}`;
+    const x = document.createElement('button');
+    x.className = 'x'; x.textContent = '✕'; x.title = '도면 닫기 (Ctrl+W)';
+    x.onclick = ev => { ev.stopPropagation(); closeDoc(doc); };
+    t.append(name, x);
+    t.onmousedown = ev => { if (ev.button === 1) { ev.preventDefault(); closeDoc(doc); } };
+    t.onclick = () => { if (doc !== cur) activate(doc); };
+    bar.appendChild(t);
+  }
+  const add = document.createElement('button');
+  add.className = 'add'; add.textContent = '+'; add.title = '새 도면 시트 (Ctrl+N)';
+  add.onclick = () => startCommand(findCommand('NEW')!);
+  bar.appendChild(add);
+  bar.querySelector('.tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
 
 async function confirmDiscard(): Promise<boolean> {
   if (!ed.dirty) return true;
-  const r = await dialog('저장되지 않은 변경', '현재 도면의 변경 내용을 저장하시겠습니까?', ['저장', '저장 안 함', '취소']);
+  const r = await dialog('저장되지 않은 변경', `${ed.fileName} 의 변경 내용을 저장하시겠습니까?`, ['저장', '저장 안 함', '취소']);
   if (r.btn === 2) return false;
   if (r.btn === 0) return save(false);
   return true;
 }
 
+async function closeDoc(doc: Doc): Promise<boolean> {
+  if (doc !== cur) activate(doc);
+  if (!(await confirmDiscard())) return false;
+  const i = docs.indexOf(doc);
+  docs.splice(i, 1);
+  if (!docs.length) docs.push(newDoc());
+  cur = undefined as unknown as Doc;
+  activate(docs[Math.min(i, docs.length - 1)]);
+  return true;
+}
+
+/** A blank, untouched tab can be reused when opening a file. */
+const isBlank = (doc: Doc) => !doc.path && !ed.dirty && doc === cur && !ed.d.ents.length && ed.d.undoCount() === 0;
+
 function loadDrawing(d: Drawing, name: string | null, path: string | null) {
-  ed.d = d;
-  ed.d.clearHistory();
-  ed.fileName = name;
-  currentPath = path;
-  ed.dirty = false;
-  ed.ov.selection.clear();
+  d.clearHistory();
+  const existing = path ? docs.find(x => x.path === path) : undefined;
+  if (existing) { activate(existing); ed.log(`${existing.fileName} 은(는) 이미 열려 있습니다.`); return; }
+  const doc = newDoc(d, name, path);
+  if (cur && isBlank(cur)) docs.splice(docs.indexOf(cur), 1, doc);
+  else docs.push(doc);
+  activate(doc);
   ed.view.zoomExtents(ed.d);
-  ed.onChange();
   ed.redraw();
+}
+
+function cycleDoc(step: number) {
+  if (docs.length < 2) return;
+  activate(docs[(docs.indexOf(cur) + step + docs.length) % docs.length]);
 }
 
 async function openDrawing(file: { name: string; path: string | null; bytes: Uint8Array }) {
@@ -171,8 +258,12 @@ async function save(saveAs: boolean): Promise<boolean> {
   return true;
 }
 
-registerCommand({ name: 'NEW', ko: '새 도면', aliases: ['QNEW'], fn: async () => { if (await confirmDiscard()) { loadDrawing(new Drawing(), null, null); } } });
-registerCommand({ name: 'OPEN', ko: '열기', aliases: [], fn: async () => { if (!(await confirmDiscard())) return; const f = await openFileDialog(); if (f) await openDrawing(f); } });
+registerCommand({ name: 'NEW', ko: '새 도면', aliases: ['QNEW'], fn: async () => { const doc = newDoc(); docs.push(doc); activate(doc); ed.log(`새 도면 ${doc.fileName} 을(를) 열었습니다.`); } });
+registerCommand({ name: 'OPEN', ko: '열기', aliases: [], fn: async () => { const f = await openFileDialog(); if (f) await openDrawing(f); } });
+registerCommand({ name: 'CLOSE', ko: '도면 닫기', aliases: [], fn: async () => { await closeDoc(cur); } });
+registerCommand({ name: 'CLOSEALL', ko: '모든 도면 닫기', aliases: [], fn: async () => { for (const doc of [...docs]) if (!(await closeDoc(doc))) return; } });
+registerCommand({ name: 'NEXTDOC', ko: '다음 도면', aliases: [], fn: async () => { cycleDoc(1); } });
+registerCommand({ name: 'PREVDOC', ko: '이전 도면', aliases: [], fn: async () => { cycleDoc(-1); } });
 registerCommand({ name: 'QSAVE', ko: '저장', aliases: ['SAVE'], fn: async () => { await save(false); } });
 registerCommand({ name: 'SAVEAS', ko: '다른 이름으로 저장', aliases: [], fn: async () => { await save(true); } });
 registerCommand({ name: 'LAYER', ko: '도면층', aliases: ['LA'], fn: async () => { toggleLayerPanel(true); } });
@@ -276,6 +367,7 @@ const GROUPS: { title: string; cmds: string[] }[] = [
   { title: '수정', cmds: ['MOVE', 'COPY', 'ROTATE', 'SCALE', 'MIRROR', 'OFFSET', 'TRIM', 'EXTEND', 'FILLET', 'EXPLODE', 'ERASE'] },
   { title: '주석', cmds: ['DIMLINEAR', 'DIMALIGNED'] },
   { title: '블록', cmds: ['BLOCK', 'INSERT'] },
+  { title: '클립보드', cmds: ['COPYCLIP', 'CUTCLIP', 'PASTECLIP', 'COPYBASE'] },
   { title: '유틸리티', cmds: ['DIST', 'ZOOMEXTENTS', 'ZOOM', 'UNDO', 'REDO'] },
   { title: '출력 · 변환', cmds: ['PLOT', 'PDFIMPORT', 'ALIASEDIT'] },
 ];
@@ -433,7 +525,10 @@ cmdInput.addEventListener('keydown', ev => {
 window.addEventListener('keydown', ev => {
   if (document.querySelector('.dlg-back')) return;
   if ((ev.target as HTMLElement).tagName === 'INPUT' && ev.target !== cmdInput) return;
+  if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Tab') { ev.preventDefault(); cycleDoc(ev.shiftKey ? -1 : 1); return; }
   const ks = keyString(ev);
+  // let the command line keep normal text copy/paste while typing
+  if (ev.target === cmdInput && cmdInput.value && /^Ctrl\+[CVXA]$/.test(ks ?? "")) return;
   if (ks && keyMap[ks] && !(ks === 'Delete' && (ed.busy || !ed.ov.selection.size))) {
     const def = findCommand(keyMap[ks]);
     if (def) { ev.preventDefault(); startCommand(def); return; }
@@ -507,10 +602,9 @@ canvas.addEventListener('contextmenu', ev => ev.preventDefault());
 window.addEventListener('dragover', ev => ev.preventDefault());
 window.addEventListener('drop', async ev => {
   ev.preventDefault();
-  const f = ev.dataTransfer?.files?.[0];
-  if (!f || !/\.(dwg|dxf|pdf)$/i.test(f.name)) return;
-  if (!(await confirmDiscard())) return;
-  await openDrawing({ name: f.name, path: null, bytes: new Uint8Array(await f.arrayBuffer()) });
+  for (const f of [...(ev.dataTransfer?.files ?? [])]) {
+    if (/\.(dwg|dxf|pdf)$/i.test(f.name)) await openDrawing({ name: f.name, path: null, bytes: new Uint8Array(await f.arrayBuffer()) });
+  }
 });
 
 // ---------------- layout ----------------
@@ -518,7 +612,7 @@ function resize() { ed.view.resize(); ed.redraw(); }
 window.addEventListener('resize', resize);
 
 // file buttons
-const fileBtns: [string, string][] = [['NEW', '새로 만들기'], ['OPEN', '열기'], ['QSAVE', '저장'], ['SAVEAS', '다른 이름으로'], ['PLOT', '출력'], ['PDFIMPORT', 'PDF 가져오기'], ['ALIASEDIT', '단축키'], ['OPTIONS', '옵션']];
+const fileBtns: [string, string][] = [['NEW', '새 시트'], ['OPEN', '열기'], ['QSAVE', '저장'], ['SAVEAS', '다른 이름으로'], ['PLOT', '출력'], ['PDFIMPORT', 'PDF 가져오기'], ['ALIASEDIT', '단축키'], ['OPTIONS', '옵션']];
 for (const [c, label] of fileBtns) {
   const b = document.createElement('button');
   b.textContent = label;
@@ -526,7 +620,7 @@ for (const [c, label] of fileBtns) {
   $('#filebtns').appendChild(b);
 }
 
-window.addEventListener('beforeunload', ev => { if (ed.dirty && !isTauri) { ev.preventDefault(); } });
+window.addEventListener('beforeunload', ev => { stashDoc(); if (docs.some(x => x.dirty) && !isTauri) { ev.preventDefault(); } });
 
 // ---------------- update check ----------------
 async function autoUpdate() {
@@ -536,7 +630,8 @@ async function autoUpdate() {
     ed.log(`새 버전 v${u.version} 이 있습니다.`);
     const r = await dialog('업데이트', `새 버전 EZCAD v${u.version} 이 나왔습니다. (현재 v${VERSION})\n${u.notes}\n\n지금 설치하고 다시 시작할까요?`, ['지금 업데이트', '나중에']);
     if (r.btn !== 0) return;
-    if (ed.dirty && !(await save(false))) return;
+    stashDoc();
+    for (const doc of [...docs]) if (doc.dirty) { activate(doc); if (!(await save(false))) return; }
     ed.log('업데이트 다운로드 중...');
     await u.install(p => { $('#verstatus').textContent = `업데이트 다운로드 ${p}%`; });
   } catch (e) {
@@ -547,11 +642,13 @@ async function autoUpdate() {
 // ---------------- start ----------------
 $('#ver').textContent = `v${VERSION}`;
 $('#verstatus').textContent = `EZCAD v${VERSION}${isTauri ? '' : ' (웹 미리보기)'}`;
+registerClipboardCommands();
 initShortcuts();
+docs.push(newDoc());
+activate(docs[0]);
 buildRibbon();
 syncToggles();
 resize();
-ed.view.zoomBox({ x1: 0, y1: 0, x2: 420, y2: 297 });
 ed.onPrompt('명령:');
 ed.onChange();
 ed.redraw();
@@ -566,9 +663,7 @@ async function openPendingFiles() {
   const { invoke } = await import('@tauri-apps/api/core');
   const { listen } = await import('@tauri-apps/api/event');
   const openPaths = async (paths: string[]) => {
-    const p = paths[0];
-    if (!p || !(await confirmDiscard())) return;
-    await openDrawing({ name: p.split(/[\\/]/).pop() || p, path: p, bytes: await readPath(p) });
+    for (const p of paths) await openDrawing({ name: p.split(/[\\/]/).pop() || p, path: p, bytes: await readPath(p) });
   };
   await listen<string[]>('open-files', ev => { invoke<string[]>('take_pending_files'); openPaths(ev.payload); });
   const pending = await invoke<string[]>('take_pending_files');
@@ -576,4 +671,4 @@ async function openPendingFiles() {
 }
 
 // expose for debugging/tests
-(window as unknown as Record<string, unknown>).ezcad = { ed, openDrawing, exportDxf, plotPdf, extents, importPdfPage, Drawing };
+(window as unknown as Record<string, unknown>).ezcad = { ed, docs, activate, openDrawing, exportDxf, plotPdf, extents, importPdfPage, Drawing };

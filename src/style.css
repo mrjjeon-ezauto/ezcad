@@ -1,6 +1,6 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: #1b1f24; color: #d6dde5; font: 13px "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; overflow: hidden; user-select: none; }
-#app { display: grid; grid-template-rows: 34px auto 1fr 104px 26px; height: 100vh; }
+#app { display: grid; grid-template-rows: 34px auto 28px 1fr 104px 26px; height: 100vh; }
 
 #topbar { display: flex; align-items: center; gap: 12px; padding: 0 10px; background: #2b323b; border-bottom: 1px solid #3a434e; }
 .brand { font-weight: 700; color: #e8b33a; letter-spacing: .5px; white-space: nowrap; }
@@ -74,3 +74,14 @@ table.sc td { padding: 2px 4px; border-top: 1px solid #2f3740; }
 table.sc td input { margin: 0; padding: 3px; }
 table.sc td.def { color: #7b8794; }
 table.sc select { width: 100%; }
+
+/* drawing tabs (multiple open drawings) */
+#doctabs { display: flex; align-items: flex-end; gap: 2px; padding: 0 6px; background: #20262d; border-bottom: 1px solid #3a434e; overflow-x: auto; overflow-y: hidden; }
+#doctabs .tab { display: flex; align-items: center; gap: 6px; height: 25px; padding: 0 6px 0 12px; background: #2b323b; color: #9aa5b1; border: 1px solid #3a434e; border-bottom: 0; border-radius: 5px 5px 0 0; cursor: pointer; white-space: nowrap; max-width: 220px; }
+#doctabs .tab span { overflow: hidden; text-overflow: ellipsis; }
+#doctabs .tab.active { background: #1b1f24; color: #f0f3f6; border-color: #e8b33a #3a434e transparent; border-top-width: 2px; }
+#doctabs .tab:hover { color: #f0f3f6; }
+#doctabs .tab .x { background: none; border: 0; color: inherit; padding: 0 4px; border-radius: 3px; cursor: pointer; font-size: 12px; line-height: 16px; }
+#doctabs .tab .x:hover { background: #c0392b; color: #fff; }
+#doctabs .add { height: 23px; margin-bottom: 1px; background: none; border: 0; color: #9aa5b1; font-size: 17px; padding: 0 10px; cursor: pointer; border-radius: 4px; }
+#doctabs .add:hover { background: #3a4450; color: #fff; }
