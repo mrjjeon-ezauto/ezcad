@@ -9,6 +9,7 @@ import { plotPdf, extents, type PlotOptions } from './plot';
 import { importPdfPage, pdfPageCount } from './pdfimport';
 import { plotDialog, shortcutDialog } from './dialogs';
 import { registerClipboardCommands } from './clipboard';
+import { registerElectricalCommands, buildPalette, insertSymbol, editAttributes, insertAt } from './elecmds';
 import { initShortcuts, keyMap, keyString } from './shortcuts';
 import * as pdfjs from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -369,6 +370,7 @@ const GROUPS: { title: string; cmds: string[] }[] = [
   { title: '블록', cmds: ['BLOCK', 'INSERT'] },
   { title: '클립보드', cmds: ['COPYCLIP', 'CUTCLIP', 'PASTECLIP', 'COPYBASE'] },
   { title: '유틸리티', cmds: ['DIST', 'ZOOMEXTENTS', 'ZOOM', 'UNDO', 'REDO'] },
+  { title: '전기', cmds: ['SYMPALETTE', 'WIRE', 'WIRENO', 'LADDER', 'ATTEDIT', 'BOM', 'IOLIST', 'TITLEBLOCK'] },
   { title: '출력 · 변환', cmds: ['PLOT', 'PDFIMPORT', 'ALIASEDIT'] },
 ];
 
@@ -430,6 +432,18 @@ function buildRibbon() {
 function highlightRibbon() {
   document.querySelectorAll<HTMLElement>('.rbtn').forEach(b => b.classList.toggle('active', b.dataset.cmd === ed.cmdName));
 }
+
+// ---------------- electrical symbol palette ----------------
+function toggleSymPanel(force?: boolean) {
+  const p = $('#sympanel');
+  const show = force ?? p.classList.contains('hidden');
+  p.classList.toggle('hidden', !show);
+  requestAnimationFrame(() => { resize(); });
+}
+$('#symclose').onclick = () => toggleSymPanel(false);
+buildPalette($('#symbody'),
+  s => startCommand({ name: 'SYMBOL', ko: s.ko, aliases: [], fn: e => insertSymbol(e, s) }),
+  name => startCommand(findCommand(name)!));
 
 // ---------------- layers ----------------
 function toggleLayerPanel(force?: boolean) {
@@ -597,6 +611,13 @@ canvas.addEventListener('wheel', ev => {
   ed.mouseMove(ev.clientX - r.left, ev.clientY - r.top);
 }, { passive: false });
 canvas.addEventListener('contextmenu', ev => ev.preventDefault());
+// double-click a symbol/block to edit its attributes (tag, spec, ...)
+canvas.addEventListener('dblclick', async ev => {
+  if (ed.busy) return;
+  const r = rect();
+  const e = insertAt(ed, ed.view.toWorld(ev.clientX - r.left, ev.clientY - r.top));
+  if (e && (e.attrs || ed.d.blocks.get(e.name)?.attdefs?.length)) { ed.ov.selection.clear(); await editAttributes(ed, e); }
+});
 
 // drag & drop open
 window.addEventListener('dragover', ev => ev.preventDefault());
@@ -643,6 +664,7 @@ async function autoUpdate() {
 $('#ver').textContent = `v${VERSION}`;
 $('#verstatus').textContent = `EZCAD v${VERSION}${isTauri ? '' : ' (웹 미리보기)'}`;
 registerClipboardCommands();
+registerElectricalCommands(() => toggleSymPanel(true));
 initShortcuts();
 docs.push(newDoc());
 activate(docs[0]);

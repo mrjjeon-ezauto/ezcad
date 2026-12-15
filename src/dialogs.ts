@@ -3,7 +3,7 @@ import { PAPERS } from './plot';
 import { COMMANDS } from './commands';
 import { keyMap, getDefaultAliases, saveShortcuts, resetShortcuts, keyString, toPgp, fromPgp, DEFAULT_KEYS } from './shortcuts';
 
-function modal(html: string, width = 460): { box: HTMLDivElement; close: () => void } {
+export function modal(html: string, width = 460, onClose?: () => void): { box: HTMLDivElement; close: () => void } {
   const back = document.createElement('div');
   back.className = 'dlg-back';
   const box = document.createElement('div');
@@ -15,7 +15,7 @@ function modal(html: string, width = 460): { box: HTMLDivElement; close: () => v
   const onKey = (ev: KeyboardEvent) => {
     if (ev.key === 'Escape' && document.querySelector('.dlg-back:last-of-type') === back) { ev.stopImmediatePropagation(); ev.preventDefault(); close(); }
   };
-  const close = () => { window.removeEventListener('keydown', onKey, true); back.remove(); document.querySelector<HTMLCanvasElement>('#cv')?.focus(); };
+  const close = () => { window.removeEventListener('keydown', onKey, true); back.remove(); onClose?.(); document.querySelector<HTMLCanvasElement>('#cv')?.focus(); };
   window.addEventListener('keydown', onKey, true);
   setTimeout(() => box.querySelector<HTMLElement>('input, select, button')?.focus(), 0);
   return { box, close };
@@ -182,4 +182,27 @@ function alertBox(box: HTMLElement, msg: string) {
   let p = box.querySelector('.err') as HTMLElement | null;
   if (!p) { p = document.createElement('p'); p.className = 'err'; box.insertBefore(p, box.querySelector('.row')); }
   p.textContent = msg;
+}
+
+const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+
+/** Edit a list of named values (block attributes, title block). Resolves null on cancel. */
+export function fieldsDialog(title: string, fields: { tag: string; prompt: string; value: string }[], note = ''): Promise<Record<string, string> | null> {
+  return new Promise(resolve => {
+    let done = false;
+    const finish = (v: Record<string, string> | null) => { if (!done) { done = true; resolve(v); } };
+    const { box, close } = modal(`
+      <h3>${esc(title)}</h3>${note ? `<p>${esc(note)}</p>` : ''}
+      <div class="form">${fields.map((f, i) => `<label>${esc(f.prompt)} <small style="color:#8794a1">(${esc(f.tag)})</small><input data-i="${i}" value="${esc(f.value)}" /></label>`).join('')}</div>
+      <div class="row"><button class="primary" data-a="ok">확인</button><button data-a="cancel">취소</button></div>`, 420, () => finish(null));
+    const ok = () => {
+      const out: Record<string, string> = {};
+      box.querySelectorAll<HTMLInputElement>('input[data-i]').forEach(inp => { out[fields[+inp.dataset.i!].tag] = inp.value.trim(); });
+      finish(out);
+      close();
+    };
+    box.querySelector<HTMLButtonElement>('[data-a=ok]')!.onclick = ok;
+    box.querySelector<HTMLButtonElement>('[data-a=cancel]')!.onclick = () => close();
+    box.querySelectorAll<HTMLInputElement>('input').forEach(inp => inp.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); ok(); } }));
+  });
 }

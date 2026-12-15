@@ -1,5 +1,6 @@
 // Object snap (OSNAP): endpoint, midpoint, center, quadrant, intersection, perpendicular, nearest, insertion.
 import type { Drawing, Entity, Pt } from './model';
+import { insertConns } from './electrical';
 import {
   dist, mid, polar, polySegs, arcEnds, entIntersections, entBox, entPrims, add, mul, sub, dot, angleOf, angleOnArc,
   segDist, dimGeometry,
@@ -10,7 +11,7 @@ export const ALL_SNAPS: SnapKind[] = ['end', 'mid', 'cen', 'quad', 'int', 'per',
 
 export interface SnapHit { p: Pt; kind: SnapKind }
 
-function keyPoints(e: Entity): SnapHit[] {
+function keyPoints(e: Entity, d?: Drawing): SnapHit[] {
   const out: SnapHit[] = [];
   const quads = (c: Pt, r: number, a1 = 0, a2 = Math.PI * 2, full = true) => {
     for (let k = 0; k < 4; k++) {
@@ -42,7 +43,12 @@ function keyPoints(e: Entity): SnapHit[] {
         }
       }
       break;
-    case 'text': case 'insert': out.push({ p: e.p, kind: 'ins' }); break;
+    case 'text': out.push({ p: e.p, kind: 'ins' }); break;
+    case 'insert':
+      out.push({ p: e.p, kind: 'ins' });
+      // electrical symbol terminals snap like endpoints, so wires connect exactly
+      if (d) for (const p of insertConns(d, e)) out.push({ p, kind: 'end' });
+      break;
     case 'point': out.push({ p: e.p, kind: 'end' }); break;
     case 'ellipse': out.push({ p: e.c, kind: 'cen' }); break;
     case 'dim': { const g = dimGeometry(e); out.push({ p: e.p1, kind: 'end' }, { p: e.p2, kind: 'end' }, { p: g.q1, kind: 'end' }, { p: g.q2, kind: 'end' }); break; }
@@ -103,7 +109,7 @@ export function findSnap(d: Drawing, cursor: Pt, tol: number, modes: Set<SnapKin
     const dd = dist(h.p, cursor) + bias;
     if (dd <= bd) { bd = dd; best = h; }
   };
-  for (const e of near) for (const h of keyPoints(e)) if (modes.has(h.kind)) consider(h);
+  for (const e of near) for (const h of keyPoints(e, d)) if (modes.has(h.kind)) consider(h);
   if (modes.has('int')) {
     const close = near.filter(e => {
       // only entities actually passing near the cursor

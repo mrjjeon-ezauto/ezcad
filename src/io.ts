@@ -1,7 +1,8 @@
 // File import (DWG/DXF via LibreDWG WASM) and DXF export (AutoCAD R12 ASCII).
 import { Drawing, BYLAYER, type Entity, type Pt, type Block } from './model';
-import { TAU, normAng, polar, dimGeometry, ellipsePoints, insertMatrix, transformEnt } from './geom';
+import { TAU, normAng, polar, dimGeometry, ellipsePoints, insertMatrix, transformEnt, apply } from './geom';
 import { Dwg_File_Type, LibreDwg } from '@mlightcad/libredwg-web';
+import { insertAttrTexts, symbolByKind, ensureSymbolBlock, ensureTitleBlock } from './electrical';
 
 let libPromise: Promise<LibreDwg> | null = null;
 /** Lazily load the LibreDWG WASM module (served from /wasm/). */
@@ -139,7 +140,12 @@ function convertEnt(e: Any, rep: ImportReport): Entity[] {
     case 'INSERT': {
       const ins: Entity = { id: 0, ...base, type: 'insert', name: e.name, p: fx(P(e.insertionPoint)), sx: (flipZ ? -1 : 1) * (e.xScale || 1), sy: e.yScale || 1, rot: flipZ ? Math.PI - (e.rotation || 0) : e.rotation || 0 };
       const out: Entity[] = [ins];
-      for (const a of e.attribs || []) { const t = textEnt({ layer: a.layer || base.layer, color: a.colorIndex ?? BYLAYER }, a.text); if (t) out.push(t); }
+      const attrs: Record<string, string> = {};
+      for (const a of e.attribs || []) if (a.tag) attrs[String(a.tag).toUpperCase()] = a.text?.text ?? '';
+      if (Object.keys(attrs).length) (ins as Entity & { attrs?: Record<string, string> }).attrs = attrs;
+      // EZCAD symbols draw their attributes from the block definition; other blocks keep them as plain text
+      if (/^EZ_/i.test(e.name || '')) return out;
+      for (const a of e.attribs || []) { if ((a.flags ?? 0) & 1) continue; const t = textEnt({ layer: a.layer || base.layer, color: a.colorIndex ?? BYLAYER }, a.text); if (t) out.push(t); }
       return out;
     }
     case 'DIMENSION':
@@ -189,7 +195,8 @@ function convertEnt(e: Any, rep: ImportReport): Entity[] {
       }
       return [{ id: 0, ...base, type: 'fill', loops }];
     }
-    case 'ATTDEF': case 'VIEWPORT': case 'XLINE': case 'RAY': case '3DSOLID': case 'REGION': case 'WIPEOUT':
+    case 'ATTDEF': return []; // attribute definitions: values come with each insert
+    case 'VIEWPORT': case 'XLINE': case 'RAY': case '3DSOLID': case 'REGION': case 'WIPEOUT':
     default:
       return skip();
   }
@@ -221,7 +228,20 @@ export function fromDatabase(db: Any): Drawing {
     for (const e of b.entities || []) for (const c of convertEnt(e, rep)) { c.id = d.newId(); blk.ents.push(c); }
     d.blocks.set(b.name, blk);
   }
+  // EZCAD electrical symbols / title block: rebuild definitions (attribute definitions, terminals)
+  for (const name of [...d.blocks.keys()]) {
+    if (!/^EZ_/.test(name)) continue;
+    const s = symbolByKind(name.slice(3));
+    if (s) { d.blocks.delete(name); ensureSymbolBlock(d, s); }
+    else if (name === 'EZ_TITLE_A3') { d.blocks.delete(name); ensureTitleBlock(d); }
+  }
+  let lastInsert: Any = null;
   for (const e of db.entities || []) {
+    if (e.type === 'ATTRIB') {
+      // DXF readers may list an insert's attributes again as separate entities: they are already handled with the insert
+      if (lastInsert?.attribs?.some((a: Any) => a.tag === e.tag && (a.text?.text ?? '') === (e.text?.text ?? ''))) continue;
+      if ((e.flags ?? 0) & 1) continue; // invisible attribute
+    } else lastInsert = e.type === 'INSERT' ? e : null;
     for (const c of convertEnt(e, rep)) {
       c.id = d.newId();
       d.ents.push(c);
@@ -284,8 +304,27 @@ function writeEnt(w: W, d: Drawing, e: Entity) {
       if (e.align) { w.g(72, e.align); w.pt(e.p, 11); }
       break;
     case 'insert':
-      w.g(0, 'INSERT'); common(); w.g(2, safeName(e.name)); w.pt(e.p);
-      if (e.sx !== 1) w.g(41, e.sx); if (e.sy !== 1) w.g(42, e.sy); if (e.rot) w.g(50, deg(e.rot));
+      w.g(0, 'INSERT'); common(); w.g(2, safeName(e.name));
+      {
+        const atts = d.blocks.get(e.name)?.attdefs;
+        const hasAtts = !!(atts?.length && e.attrs);
+        if (hasAtts) w.g(66, 1);
+        w.pt(e.p);
+        if (e.sx !== 1) w.g(41, e.sx); if (e.sy !== 1) w.g(42, e.sy); if (e.rot) w.g(50, deg(e.rot));
+        if (hasAtts) {
+          const shown = insertAttrTexts(d, e);
+          const b = d.blocks.get(e.name)!;
+          const m = insertMatrix(e, b.base);
+          for (const a of atts!) {
+            const t = shown.find(x => x.tag === a.tag);
+            const p = t?.p ?? apply(m, a.p);
+            w.g(0, 'ATTRIB'); common(); w.pt(p); w.g(40, t?.h ?? a.h); w.g(1, dxfStr(e.attrs![a.tag] ?? '')); w.g(2, safeName(a.tag)); w.g(70, t ? 0 : 1);
+            const al = t?.align ?? a.align;
+            if (al) { w.g(72, al); w.pt(p, 11); }
+          }
+          w.g(0, 'SEQEND'); w.g(8, safeName(e.layer));
+        }
+      }
       break;
     case 'point': w.g(0, 'POINT'); common(); w.pt(e.p); break;
     case 'ellipse': {
@@ -343,8 +382,12 @@ export function exportDxf(d: Drawing): string {
     const b = d.blocks.get(name);
     if (!b) continue;
     const anon = name.startsWith('*');
-    w.g(0, 'BLOCK'); w.g(8, '0'); w.g(2, anon ? '*U' + safeName(name.slice(2)) : safeName(name)); w.g(70, anon ? 1 : 0); w.pt(b.base); w.g(3, anon ? '*U' + safeName(name.slice(2)) : safeName(name));
+    w.g(0, 'BLOCK'); w.g(8, '0'); w.g(2, anon ? '*U' + safeName(name.slice(2)) : safeName(name)); w.g(70, anon ? 1 : b.attdefs?.length ? 2 : 0); w.pt(b.base); w.g(3, anon ? '*U' + safeName(name.slice(2)) : safeName(name));
     for (const e of b.ents) writeEnt(w, d, e);
+    for (const a of b.attdefs ?? []) {
+      w.g(0, 'ATTDEF'); w.g(8, '0'); w.pt(a.p); w.g(40, a.h); w.g(1, dxfStr(a.def)); w.g(3, dxfStr(a.prompt)); w.g(2, safeName(a.tag)); w.g(70, a.hidden ? 1 : 0);
+      if (a.align) { w.g(72, a.align); w.pt(a.p, 11); }
+    }
     w.g(0, 'ENDBLK'); w.g(8, '0');
   }
   w.g(0, 'ENDSEC');

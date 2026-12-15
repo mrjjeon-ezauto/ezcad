@@ -100,29 +100,33 @@ export function coilTags(d: Drawing): string[] {
 }
 
 /** Visible attribute texts of an insert in world coordinates (kept horizontal for readability). */
-export function insertAttrTexts(d: Drawing, e: InsertEnt): { p: Pt; h: number; text: string; align: 0 | 1 | 2 }[] {
+export function insertAttrTexts(d: Drawing, e: InsertEnt): { tag: string; p: Pt; h: number; text: string; align: 0 | 1 | 2 }[] {
   const b = d.blocks.get(e.name);
   if (!b?.attdefs || !e.attrs) return [];
   const m = insertMatrix(e, b.base);
   const s = Math.sqrt(Math.abs(e.sx * e.sy));
-  const out: { p: Pt; h: number; text: string; align: 0 | 1 | 2 }[] = [];
+  const r = ((e.rot % TAU) + TAU) % TAU;
+  const sideways = Math.abs(Math.sin(r)) > 0.7; // symbol drawn horizontally (rotated 90 / 270)
+  const centre = apply(m, { x: b.base.x, y: b.base.y - 5 });
+  const out: { tag: string; p: Pt; h: number; text: string; align: 0 | 1 | 2 }[] = [];
+  let k = 0;
   for (const a of b.attdefs) {
     if (a.hidden) continue;
     const v = e.attrs[a.tag];
     if (!v) continue;
-    let p = apply(m, a.p);
-    // when the symbol is rotated, keep text to the right of the symbol axis
-    const r = ((e.rot % TAU) + TAU) % TAU;
-    if (Math.abs(r - Math.PI / 2) < 0.01 || Math.abs(r - 3 * Math.PI / 2) < 0.01) {
-      p = { x: e.p.x + (a.p.y - b.base.y) * -s * (r < Math.PI ? 1 : -1) - 2, y: e.p.y + 2.5 + (a.p.x > 4 ? 0 : 0) + (a.tag === 'TAG' ? 0 : -3.5) };
-      if (a.tag === 'TAG') p = { x: apply(m, { x: 0, y: -5 }).x, y: e.p.y + 2 };
-      else p = { x: apply(m, { x: 0, y: -5 }).x, y: e.p.y - 4.5 };
-      out.push({ p, h: a.h * s, text: v, align: 1 });
-      continue;
-    }
-    out.push({ p, h: a.h * s, text: v, align: a.align });
+    if (sideways && isSymbolBlock(e.name)) {
+      // tag above the symbol, other values below it
+      const p = k === 0 ? { x: centre.x, y: centre.y + 3.5 * s } : { x: centre.x, y: centre.y - (3.5 + 3 * k) * s };
+      out.push({ tag: a.tag, p, h: a.h * s, text: v, align: 1 });
+    } else out.push({ tag: a.tag, p: apply(m, a.p), h: a.h * s, text: v, align: a.align });
+    k++;
   }
   return out;
+}
+
+/** Attribute values as text entities (for drawing, plotting and export). */
+export function attrTextEnts(d: Drawing, e: InsertEnt): TextEnt[] {
+  return insertAttrTexts(d, e).map(t => ({ id: -1, type: 'text', layer: e.layer, color: e.color, p: t.p, h: t.h, rot: 0, text: t.text, align: t.align }));
 }
 
 /** Connection points of a symbol insert in world coordinates. */
@@ -237,7 +241,7 @@ export function makeLadder(d: Drawing, top: Pt, width: number, rungs: number, pi
   d.ensureLayer('LADDER', 8);
   const bottom = top.y - pitch * rungs;
   const add = (e: Entity) => d.ents.push({ ...e, id: d.newId() });
-  add(L(top.x, top.y, top.x, bottom) && { ...L(top.x, top.y, top.x, bottom), layer: WIRE_LAYER, color: BYLAYER } as LineEnt);
+  add({ ...L(top.x, top.y, top.x, bottom), layer: WIRE_LAYER, color: BYLAYER } as LineEnt);
   add({ ...L(top.x + width, top.y, top.x + width, bottom), layer: WIRE_LAYER, color: BYLAYER } as LineEnt);
   add({ ...T(top.x, top.y + 2, 3, left), layer: 'LADDER', color: BYLAYER });
   add({ ...T(top.x + width, top.y + 2, 3, right), layer: 'LADDER', color: BYLAYER });

@@ -1,4 +1,5 @@
 // Canvas viewport: world <-> screen mapping and rendering.
+import { insertAttrTexts } from './electrical';
 import type { Drawing, Entity, Pt } from './model';
 import { aciToCss } from './aci';
 import {
@@ -191,6 +192,7 @@ export class View {
         if (!b || depth > 8) break;
         const mm = matMul(m, insertMatrix(e, b.base));
         for (const be of b.ents) this.drawEnt(d, be, mm, aci, mode, depth + 1);
+        if (e.attrs) for (const t of insertAttrTexts(d, e)) this.drawText(t.p, t.h, 0, t.text, t.align, m);
         break;
       }
       case 'dim': {

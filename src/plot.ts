@@ -1,4 +1,5 @@
 // PLOT: vector PDF output of the drawing (paper size, area, scale, monochrome).
+import { insertAttrTexts } from './electrical';
 import { jsPDF } from 'jspdf';
 import type { Drawing, Entity, Pt } from './model';
 import {
@@ -59,6 +60,7 @@ export function flatten(d: Drawing): { paths: FlatPath[]; texts: FlatText[] } {
         if (!b || depth > 8) break;
         const mm = matMul(m, insertMatrix(e, b.base));
         for (const be of b.ents) walk(be, mm, color, depth + 1);
+        if (e.attrs) for (const t of insertAttrTexts(d, e)) T(t.p, t.h, 0, t.text, t.align);
         break;
       }
       case 'dim': {
