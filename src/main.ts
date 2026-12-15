@@ -1,3 +1,4 @@
+import { registerXrefCommands, loadAllXrefs } from './xref';
 import { registerLayoutCommands, renderLayoutTabs, switchSpace, viewportAt, zoomViewport } from './layouts';
 import { registerStyleCommands, ltOptions } from './stylecmds';
 import { Editor } from './editor';
@@ -223,6 +224,7 @@ async function openDrawing(file: { name: string; path: string | null; bytes: Uin
   try {
     const { d, rep } = await importBytes(file.bytes, kind, wasmDir());
     loadDrawing(d, file.name, file.path);
+    void loadAllXrefs(ed, file.path, wasmDir());
     const skipped = Object.entries(rep.skipped).map(([k, v]) => `${k} ${v}`).join(', ');
     ed.log(`${rep.imported}개 객체를 읽었습니다.${skipped ? ' (미지원/생략: ' + skipped + ')' : ''}`);
   } catch (e) {
@@ -826,6 +828,7 @@ registerClipboardCommands();
 registerMoreCommands();
 registerStyleCommands(() => { refreshLayerUi(); props?.refresh(); });
 registerLayoutCommands({ ed: () => ed, changed: () => ed.onChange() });
+registerXrefCommands({ hostPath: () => currentPath, wasmDir, refresh: () => ed.onChange() });
 registerElectricalCommands(() => toggleSymPanel(true));
 initShortcuts();
 docs.push(newDoc());

@@ -14,7 +14,7 @@ import { saveBinary } from './platform';
 const ELEC_KEY = 'ezcad.elec';
 const prefs: { wirePrefix: string; wireStart: number; wireStep: number; wireH: number; lastKind: string } = {
   wirePrefix: '', wireStart: 1, wireStep: 1, wireH: 2.5, lastKind: 'NO',
-  ...JSON.parse(localStorage.getItem(ELEC_KEY) || '{}'),
+  ...JSON.parse((typeof localStorage !== 'undefined' && localStorage.getItem(ELEC_KEY)) || '{}'),
 };
 const savePrefs = () => localStorage.setItem(ELEC_KEY, JSON.stringify(prefs));
 

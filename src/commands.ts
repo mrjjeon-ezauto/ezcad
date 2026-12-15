@@ -1,6 +1,8 @@
 // AutoCAD-style commands. Each command is an async function driven by Editor prompts.
 import { Editor, Cancel } from './editor';
-import { BYLAYER, cloneEnt, type Entity, type Pt, type LineEnt, type ArcEnt, type CircleEnt, type PolyEnt, type DimEnt } from './model';
+import { takeAttdefs } from './xref';
+import { editAttributes } from './elecmds';
+import { BYLAYER, cloneEnt, type InsertEnt, type Entity, type Pt, type LineEnt, type ArcEnt, type CircleEnt, type PolyEnt, type DimEnt } from './model';
 import {
   dist, angleOf, polar, sub, add, mul, dot, len, cross, normAng, TAU, matTranslate, matRotate, matScale, matMirror,
   transformEnt, type Mat, entIntersections, rayHits, lineLine, arcSweep, insertMatrix, pt, fmtNum, mid,
@@ -585,13 +587,15 @@ const BLOCK: Cmd = async ed => {
   const s = await ed.getSelection();
   if (!s.size) return;
   ed.d.checkpoint();
-  const ents = ed.d.ents.filter(e => s.has(e.id)).map(e => JSON.parse(JSON.stringify(e)) as Entity);
-  ed.d.blocks.set(name, { name, base: bp, ents });
+  const picked = ed.d.ents.filter(e => s.has(e.id)).map(e => JSON.parse(JSON.stringify(e)) as Entity);
+  const { ents, attdefs } = takeAttdefs(picked);
+  ed.d.blocks.set(name, { name, base: bp, ents, ...(attdefs.length ? { attdefs } : {}) });
   ed.d.remove(s);
-  ed.d.add({ type: 'insert', ...base(ed), name, p: bp, sx: 1, sy: 1, rot: 0 });
+  const ins = ed.d.add<InsertEnt>({ type: 'insert', ...base(ed), name, p: bp, sx: 1, sy: 1, rot: 0, ...(attdefs.length ? { attrs: Object.fromEntries(attdefs.map(a => [a.tag, a.def])) } : {}) });
   ed.ov.selection.clear();
-  ed.log(`블록 "${name}" 생성 (${ents.length}개 객체)`);
+  ed.log(`블록 "${name}" 생성 (${ents.length}개 객체${attdefs.length ? `, 속성 ${attdefs.length}개` : ''})`);
   ed.modified();
+  if (attdefs.length) await editAttributes(ed, ins);
 };
 
 const INSERT: Cmd = async ed => {
@@ -606,8 +610,10 @@ const INSERT: Cmd = async ed => {
   const sc = await ed.getNumber('축척', 1);
   const rot = await ed.getNumber('회전 각도', 0);
   ed.d.checkpoint();
-  ed.d.add({ type: 'insert', ...base(ed), name, p, sx: sc ?? 1, sy: sc ?? 1, rot: ((rot ?? 0) * Math.PI) / 180 });
+  const defs = ed.d.blocks.get(name)?.attdefs;
+  const ins = ed.d.add<InsertEnt>({ type: 'insert', ...base(ed), name, p, sx: sc ?? 1, sy: sc ?? 1, rot: ((rot ?? 0) * Math.PI) / 180, ...(defs?.length ? { attrs: Object.fromEntries(defs.map(a => [a.tag, a.def])) } : {}) });
   ed.modified();
+  if (defs?.length) await editAttributes(ed, ins); // AutoCAD asks attribute values on insert
 };
 
 // ---------------- inquiry / view ----------------

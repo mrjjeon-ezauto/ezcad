@@ -28,6 +28,8 @@ export interface TextEnt extends Base {
   role?: string;
   /** Text style name (default Standard). */
   style?: string;
+  /** Attribute definition (role 'attdef'): tag is shown, prompt/def are used by BLOCK. */
+  tag?: string; prompt?: string; def?: string; hidden?: boolean;
   /** 0 left, 1 center, 2 right (horizontal alignment). */
   align: 0 | 1 | 2;
 }
@@ -90,6 +92,8 @@ export interface Block {
   attdefs?: AttDef[];
   /** Connection points (wire snap) in block coordinates. */
   conns?: Pt[];
+  /** External reference: drawing file this block mirrors. */
+  xref?: { path: string; status: 'loaded' | 'unloaded' | 'notfound' };
 }
 
 export class Drawing {

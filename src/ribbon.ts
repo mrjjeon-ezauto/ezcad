@@ -29,7 +29,9 @@ export const TABS: Tab[] = [
   },
   {
     id: 'insert', title: '삽입', panels: [
-      { title: '블록', large: ['INSERT', 'BLOCK'], small: ['ATTEDIT', 'EXPLODE'] },
+      { title: '블록', large: ['INSERT', 'BLOCK'], small: ['WBLOCK', 'EXPLODE'] },
+      { title: '블록 정의', large: ['ATTDEF', 'BATTMAN'], small: ['ATTEDIT', 'ATTSYNC'] },
+      { title: '참조', large: ['XATTACH', 'XREF'] },
       { title: '가져오기', large: ['PDFIMPORT', 'OPEN'] },
       { title: '클립보드', large: ['PASTECLIP'], small: ['PASTEORIG', 'COPYCLIP', 'COPYBASE'] },
     ],

@@ -2,7 +2,7 @@
 import { LINETYPES, LT_NAMES } from './styles';
 import { Drawing, BYLAYER, type Entity, type Pt, type Block, type Layout } from './model';
 import { TAU, normAng, polar, dimGeometry, ellipsePoints, insertMatrix, transformEnt, apply } from './geom';
-import { Dwg_File_Type, LibreDwg } from '@mlightcad/libredwg-web';
+import { Dwg_File_Type, Dwg_Object_Type, LibreDwg } from '@mlightcad/libredwg-web';
 import { insertAttrTexts, symbolByKind, ensureSymbolBlock, ensureTitleBlock } from './electrical';
 import { PAPERS } from './plot';
 
@@ -201,7 +201,12 @@ function convertEnt(e: Any, rep: ImportReport): Entity[] {
       }
       return [{ id: 0, ...base, type: 'fill', loops }];
     }
-    case 'ATTDEF': return []; // attribute definitions: values come with each insert
+    case 'ATTDEF': {
+      // loose attribute definitions (not yet in a block) stay editable as tagged texts
+      const t = textEnt(base, e.text ?? { text: e.tag, textHeight: e.textHeight, startPoint: e.startPoint, rotation: e.rotation });
+      if (!t || t.type !== 'text') return [];
+      return [{ ...t, text: e.tag || t.text, role: 'attdef', tag: e.tag || t.text, prompt: e.prompt || e.tag || '', def: e.text?.text ?? '', hidden: !!((e.flags ?? 0) & 1) }];
+    }
     case 'VIEWPORT': case 'XLINE': case 'RAY': case '3DSOLID': case 'REGION': case 'WIPEOUT':
     case 'VIEWPORT': {
       const w = e.width ?? 0, h = e.height ?? 0, vh = e.viewHeight ?? 0;
@@ -219,9 +224,28 @@ export async function importBytes(bytes: Uint8Array, kind: 'dwg' | 'dxf', wasmDi
   const raw = lib.dwg_read_data(ab, kind === 'dwg' ? Dwg_File_Type.DWG : Dwg_File_Type.DXF);
   if (raw === undefined) throw new Error('파일을 읽을 수 없습니다.');
   let db: Any;
-  try { db = lib.convert(raw as Any); } finally { try { lib.dwg_free(raw as Any); } catch { /* ignore */ } }
+  const xrefs = new Map<string, string>();
+  try {
+    db = lib.convert(raw as Any);
+    // external references: block headers that carry a path
+    try {
+      for (const tio of lib.dwg_getall_object_by_type(raw as Any, Dwg_Object_Type.DWG_TYPE_BLOCK_HEADER)) {
+        const path = lib.dwg_dynapi_entity_data<string>(tio as Any, 'xref_pname');
+        if (!path) continue;
+        const name = (lib.dwg_entity_block_header_get_block(tio as Any) as Any)?.name || lib.dwg_dynapi_entity_data<string>(tio as Any, 'name');
+        if (name) xrefs.set(String(name), String(path));
+      }
+    } catch { /* older files */ }
+  } finally { try { lib.dwg_free(raw as Any); } catch { /* ignore */ } }
   const paper = kind === 'dxf' ? scanDxfPaper(new TextDecoder().decode(bytes)) : undefined;
-  return { d: fromDatabase(db, paper), rep: lastReport };
+  if (kind === 'dxf') for (const [n, p] of scanDxfXrefs(new TextDecoder().decode(bytes))) if (!xrefs.has(n)) xrefs.set(n, p);
+  const d = fromDatabase(db, paper);
+  for (const [n, p] of xrefs) {
+    const b = d.blocks.get(n) ?? [...d.blocks.values()].find(x => x.name.toUpperCase() === n.toUpperCase());
+    if (b) { b.xref = { path: p, status: 'unloaded' }; b.ents = []; }
+    else d.blocks.set(n, { name: n, base: { x: 0, y: 0 }, ents: [], xref: { path: p, status: 'unloaded' } });
+  }
+  return { d, rep: lastReport };
 }
 
 /** For DXF files: which top-level ENTITIES records are in paper space (group 67 = 1), and the paper limits.
@@ -246,6 +270,21 @@ export function scanDxfPaper(txt: string): { flags: boolean[]; limmax?: Pt } | u
     } else if (code === '67' && cur >= 0 && val === '1') flags[cur] = true;
   }
   return flags.some(f => f) ? { flags, limmax } : undefined;
+}
+
+/** BLOCK records flagged as xref (70 & 4) with their path (group 1). */
+export function scanDxfXrefs(txt: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const lines = txt.split(/\r?\n/);
+  let inBlk = false, name = '', flags = 0, path = '';
+  const flush = () => { if (inBlk && name && (flags & 4) && path) out.set(name, path); };
+  for (let i = 0; i + 1 < lines.length; i += 2) {
+    const code = lines[i].trim(), val = lines[i + 1].trim();
+    if (code === '0') { flush(); inBlk = val === 'BLOCK'; name = ''; flags = 0; path = ''; if (val === 'ENDSEC' && out.size) { /* keep scanning other sections */ } continue; }
+    if (!inBlk) continue;
+    if (code === '2') name = val; else if (code === '70') flags = parseInt(val) || 0; else if (code === '1') path = lines[i + 1].replace(/\r$/, '');
+  }
+  return out;
 }
 
 /** View height and center from an R12 VIEWPORT's ACAD MVIEW xdata. */
@@ -422,6 +461,12 @@ function writeEnt(w: W, d: Drawing, e: Entity) {
       w.g(0, 'SEQEND'); w.g(8, safeName(e.layer));
       break;
     case 'text':
+      if (e.role === 'attdef') {
+        w.g(0, 'ATTDEF'); common(); w.pt(e.p); w.g(40, e.h); w.g(1, dxfStr(e.def ?? '')); w.g(3, dxfStr(e.prompt ?? e.tag ?? '')); w.g(2, safeName(e.tag ?? e.text)); w.g(70, e.hidden ? 1 : 0);
+        if (e.rot) w.g(50, deg(e.rot));
+        if (e.align) { w.g(72, e.align); w.pt(e.p, 11); }
+        break;
+      }
       w.g(0, 'TEXT'); common(); w.pt(e.p); w.g(40, e.h); w.g(1, dxfStr(e.text));
       if (e.rot) w.g(50, deg(e.rot));
       if (e.style && !/^standard$/i.test(e.style)) {
@@ -510,8 +555,9 @@ export function exportDxf(d: Drawing): string {
     for (const v of lt.pat) w.g(49, v);
   }
   w.g(0, 'ENDTAB');
-  w.g(0, 'TABLE'); w.g(2, 'LAYER'); w.g(70, d.layers.length);
-  for (const l of d.layers) {
+  const hostLayers = d.layers.filter(l => !l.name.includes('|')); // xref-dependent layers come back with the xref
+  w.g(0, 'TABLE'); w.g(2, 'LAYER'); w.g(70, hostLayers.length);
+  for (const l of hostLayers) {
     w.g(0, 'LAYER'); w.g(2, safeName(l.name)); w.g(70, l.locked ? 4 : 0); w.g(62, l.on ? l.color : -l.color); w.g(6, LINETYPES[(l.linetype || '').toUpperCase()] ? l.linetype.toUpperCase() : 'CONTINUOUS');
   }
   w.g(0, 'ENDTAB');
@@ -526,7 +572,7 @@ export function exportDxf(d: Drawing): string {
   w.g(0, 'ENDSEC');
   // BLOCKS (only blocks that are referenced)
   const used = new Set<string>();
-  const visit = (ents: Entity[]) => { for (const e of ents) if (e.type === 'insert' && !used.has(e.name)) { used.add(e.name); const b = d.blocks.get(e.name); if (b) visit(b.ents); } };
+  const visit = (ents: Entity[]) => { for (const e of ents) if (e.type === 'insert' && !used.has(e.name)) { used.add(e.name); const b = d.blocks.get(e.name); if (b && !b.xref) visit(b.ents); } };
   visit(d.modelEnts);
   if (paperL) visit(paperL.ents);
   w.g(0, 'SECTION'); w.g(2, 'BLOCKS');
@@ -534,6 +580,12 @@ export function exportDxf(d: Drawing): string {
     const b = d.blocks.get(name);
     if (!b) continue;
     const anon = name.startsWith('*');
+    if (b.xref) {
+      // external reference: AutoCAD loads the file from the path
+      w.g(0, 'BLOCK'); w.g(8, '0'); w.g(2, safeName(name)); w.g(70, 4); w.pt(b.base); w.g(3, safeName(name)); w.g(1, b.xref.path);
+      w.g(0, 'ENDBLK'); w.g(8, '0');
+      continue;
+    }
     w.g(0, 'BLOCK'); w.g(8, '0'); w.g(2, anon ? '*U' + safeName(name.slice(2)) : safeName(name)); w.g(70, anon ? 1 : b.attdefs?.length ? 2 : 0); w.pt(b.base); w.g(3, anon ? '*U' + safeName(name.slice(2)) : safeName(name));
     for (const e of b.ents) writeEnt(w, d, e);
     for (const a of b.attdefs ?? []) {
