@@ -320,4 +320,6 @@ export class Editor {
   }
 
   get busy() { return !!this.cmdName; }
+  /** Drop a half-started selection window (e.g. after a double-click). */
+  cancelWindow() { this.winStart = null; this.ov.window = null; }
 }

@@ -171,3 +171,10 @@ body.rib-hidden #ribbon { height: 0; padding: 0; border: 0; overflow: hidden; }
 .lttable td { color: #cfd8e2; padding: 2px 6px; }
 .ltcell { background: transparent; color: inherit; border: 1px solid #3a434e; font-size: 11px; max-width: 110px; }
 #ltsel { max-width: 140px; }
+
+/* model / layout tabs (status bar, like AutoCAD) */
+#laytabs { display: flex; gap: 2px; align-items: center; }
+#laytabs .ltab { height: 20px; padding: 0 10px; background: #232930; color: #9aa5b1; border: 1px solid #3a434e; border-radius: 3px; cursor: pointer; font-size: 12px; }
+#laytabs .ltab.on { background: #1b1f24; color: #f0f3f6; border-color: #e8b33a; }
+#laytabs .ltab:hover { color: #fff; }
+#laytabs .ltab.add { padding: 0 7px; }

@@ -4,6 +4,7 @@ import { insertAttrTexts } from './electrical';
 import { jsPDF } from 'jspdf';
 import type { Drawing, Entity, Pt } from './model';
 import {
+  vpMatrix, vpCorners,
   arcPoints, ellipsePoints, polySegs, insertMatrix, apply, matMul, IDENT, type Mat, matScaleFactor, matAngle, matDet,
   dimGeometry, entBox, emptyBox, boxAdd, boxValid, type Box, TAU, dist,
 } from './geom';
@@ -16,6 +17,8 @@ export const PAPERS: Record<string, [number, number]> = {
 export interface PlotOptions {
   paper: keyof typeof PAPERS | string;
   landscape: boolean;
+  /** Exact paper size in mm (layouts); overrides paper/landscape. */
+  size?: [number, number];
   /** world-space area to plot */
   area: Box;
   /** 'fit' or drawing units per paper mm divisor, e.g. 1 = 1:1, 50 = 1:50 */
@@ -32,13 +35,79 @@ export interface FlatText { p: Pt; h: number; rot: number; text: string; align: 
 
 /** Flatten the drawing into world-space polylines and texts (blocks and dimensions expanded). */
 export function flatten(d: Drawing): { paths: FlatPath[]; texts: FlatText[] } {
+  const L = d.layout(d.space);
+  if (!L) return flattenEnts(d, d.ents, IDENT, false);
+  // layout: paper entities, then the model seen through each viewport (clipped)
+  const isDef = (e: Entity) => /^defpoints$/i.test(e.layer);
+  const out = flattenEnts(d, d.ents.filter(e => e.type !== 'viewport' && !isDef(e)), IDENT, false);
+  for (const vp of d.ents) {
+    if (vp.type !== 'viewport' || !d.isVisible(vp)) continue;
+    const box = { x1: vp.c.x - vp.w / 2, y1: vp.c.y - vp.h / 2, x2: vp.c.x + vp.w / 2, y2: vp.c.y + vp.h / 2 };
+    const inner = flattenEnts(d, d.modelEnts, vpMatrix(vp), true);
+    for (const p of inner.paths) {
+      if (p.fill) { const poly = clipPoly(p.pts, box); if (poly.length >= 3) out.paths.push({ ...p, pts: poly }); }
+      else for (const part of clipPolyline(p.closed ? [...p.pts, p.pts[0]] : p.pts, box)) out.paths.push({ ...p, pts: part, closed: false });
+    }
+    for (const t of inner.texts) if (t.p.x >= box.x1 && t.p.x <= box.x2 && t.p.y >= box.y1 && t.p.y <= box.y2) out.texts.push(t);
+    if (!isDef(vp)) out.paths.push({ pts: vpCorners(vp), color: d.colorOf(vp, 7), closed: true, fill: false });
+  }
+  return out;
+}
+
+/** Clip a polyline to a box (Liang-Barsky per segment); returns the visible pieces. */
+export function clipPolyline(pts: Pt[], b: Box): Pt[][] {
+  const out: Pt[][] = [];
+  let cur: Pt[] = [];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], c = pts[i];
+    const dx = c.x - a.x, dy = c.y - a.y;
+    let t0 = 0, t1 = 1, ok = true;
+    for (const [p, q] of [[-dx, a.x - b.x1], [dx, b.x2 - a.x], [-dy, a.y - b.y1], [dy, b.y2 - a.y]]) {
+      if (Math.abs(p) < 1e-12) { if (q < 0) { ok = false; break; } continue; }
+      const r = q / p;
+      if (p < 0) { if (r > t1) { ok = false; break; } if (r > t0) t0 = r; }
+      else { if (r < t0) { ok = false; break; } if (r < t1) t1 = r; }
+    }
+    if (!ok) { if (cur.length > 1) out.push(cur); cur = []; continue; }
+    const s = { x: a.x + dx * t0, y: a.y + dy * t0 }, e = { x: a.x + dx * t1, y: a.y + dy * t1 };
+    if (!cur.length || t0 > 0) { if (cur.length > 1) out.push(cur); cur = [s]; }
+    cur.push(e);
+    if (t1 < 1) { out.push(cur); cur = []; }
+  }
+  if (cur.length > 1) out.push(cur);
+  return out;
+}
+
+/** Sutherland-Hodgman polygon clip to a box (for fills). */
+function clipPoly(pts: Pt[], b: Box): Pt[] {
+  let poly = pts;
+  const edges: [(p: Pt) => boolean, (a: Pt, c: Pt) => Pt][] = [
+    [p => p.x >= b.x1, (a, c) => ({ x: b.x1, y: a.y + (c.y - a.y) * (b.x1 - a.x) / (c.x - a.x) })],
+    [p => p.x <= b.x2, (a, c) => ({ x: b.x2, y: a.y + (c.y - a.y) * (b.x2 - a.x) / (c.x - a.x) })],
+    [p => p.y >= b.y1, (a, c) => ({ x: a.x + (c.x - a.x) * (b.y1 - a.y) / (c.y - a.y), y: b.y1 })],
+    [p => p.y <= b.y2, (a, c) => ({ x: a.x + (c.x - a.x) * (b.y2 - a.y) / (c.y - a.y), y: b.y2 })],
+  ];
+  for (const [inside, cut] of edges) {
+    const res: Pt[] = [];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[(i + poly.length - 1) % poly.length], c = poly[i];
+      if (inside(c)) { if (!inside(a)) res.push(cut(a, c)); res.push(c); }
+      else if (inside(a)) res.push(cut(a, c));
+    }
+    poly = res;
+    if (!poly.length) break;
+  }
+  return poly;
+}
+
+function flattenEnts(d: Drawing, ents: Entity[], M: Mat, paperLt: boolean): { paths: FlatPath[]; texts: FlatText[] } {
   const paths: FlatPath[] = [];
   const texts: FlatText[] = [];
   const walk = (e: Entity, m: Mat, parentColor: number, depth: number, parentLt = 'CONTINUOUS') => {
     const color = d.colorOf(e, parentColor);
     const ltName = d.ltOf(e, parentLt);
     const pat = ltPattern(ltName);
-    const k = d.ltscale * matScaleFactor(m);
+    const k = paperLt ? d.ltscale : d.ltscale * matScaleFactor(m);
     const dash = pat && pat.length && e.type !== 'dim' ? pat.map(v => Math.abs(v) * k) : undefined;
     const P = (pts: Pt[], closed = false, fill = false) => paths.push({ pts: pts.map(p => apply(m, p)), color, closed, fill, dash: fill ? undefined : dash });
     const T = (p: Pt, h: number, rot: number, text: string, align: 0 | 1 | 2, wf = 1) =>
@@ -78,11 +147,13 @@ export function flatten(d: Drawing): { paths: FlatPath[]; texts: FlatText[] } {
       case 'fill': for (const l of e.loops) P(l, true, true); break;
     }
   };
-  for (const e of d.ents) if (d.isVisible(e)) walk(e, IDENT, 7, 0);
+  for (const e of ents) if (d.isVisible(e) && e.type !== 'viewport') walk(e, M, 7, 0);
   return { paths, texts };
 }
 
 export function extents(d: Drawing): Box {
+  const L = d.layout(d.space);
+  if (L) return { x1: 0, y1: 0, x2: L.pw, y2: L.ph };
   const b = emptyBox();
   for (const e of d.ents) {
     if (!d.isVisible(e)) continue;
@@ -116,8 +187,8 @@ async function loadFont(fontUrl: string): Promise<string> {
 /** Paper size and effective scale (mm per drawing unit). */
 export function plotLayout(o: PlotOptions) {
   const [a, b] = PAPERS[o.paper] ?? PAPERS.A3;
-  const pw = o.landscape ? Math.max(a, b) : Math.min(a, b);
-  const ph = o.landscape ? Math.min(a, b) : Math.max(a, b);
+  const pw = o.size ? o.size[0] : o.landscape ? Math.max(a, b) : Math.min(a, b);
+  const ph = o.size ? o.size[1] : o.landscape ? Math.min(a, b) : Math.max(a, b);
   const aw = Math.max(o.area.x2 - o.area.x1, 1e-9), ah = Math.max(o.area.y2 - o.area.y1, 1e-9);
   const s = o.scale === 'fit' ? Math.min((pw - 2 * o.margin) / aw, (ph - 2 * o.margin) / ah) : 1 / o.scale;
   const ox = o.center ? (pw - aw * s) / 2 : o.margin;

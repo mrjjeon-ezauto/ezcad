@@ -2,6 +2,7 @@
 import type { Editor } from './editor';
 import { BYLAYER, type Entity, type Pt, type Drawing } from './model';
 import { LT_NAMES } from './styles';
+import { scaleLabel, parseScale } from './layouts';
 import { ACI_NAMES } from './aci';
 import { dist, angleOf, normAng, TAU, arcSweep, fmtNum, polySegs, arcPoints, matTranslate, matRotate, matScale, matMirror, transformEnt, type Mat } from './geom';
 import { gripPoints } from './view';
@@ -9,7 +10,7 @@ import { cloneEnt } from './model';
 
 const deg = (r: number) => (normAng(r) * 180) / Math.PI;
 const rad = (d: number) => (d * Math.PI) / 180;
-const KIND: Record<string, string> = { line: '선', circle: '원', arc: '호', poly: '폴리선', text: '문자', insert: '블록 참조', point: '점', ellipse: '타원', dim: '치수', fill: '채우기' };
+const KIND: Record<string, string> = { viewport: '뷰포트', line: '선', circle: '원', arc: '호', poly: '폴리선', text: '문자', insert: '블록 참조', point: '점', ellipse: '타원', dim: '치수', fill: '채우기' };
 
 interface Row { label: string; get: (e: Entity) => string; set?: (e: Entity, v: string) => void; kind?: 'text' | 'layer' | 'color' | 'bool' | 'choice'; options?: (d: Drawing) => [string, string][]; }
 
@@ -102,6 +103,15 @@ function geometryRows(type: string): Row[] {
       { label: '측정값', get: e => { const d = e as any; return f(d.angle === null ? dist(d.p1, d.p2) : Math.abs((d.p2.x - d.p1.x) * Math.cos(d.angle) + (d.p2.y - d.p1.y) * Math.sin(d.angle))); } },
       { label: '문자 재지정', kind: 'text', get: e => (e as any).text ?? '', set: (e, v) => { (e as any).text = v || undefined; } },
       { label: '문자 높이', get: e => f((e as any).h), set: (e, v) => { (e as any).h = Math.abs(num(v)); } },
+    ];
+    case 'viewport': return [
+      { label: '축척 (예 1:50)', get: e => scaleLabel((e as any).scale), set: (e, v) => { const k = parseScale(v); if (!k) throw new Error('축척 예: 1:50'); (e as any).scale = k; } },
+      { label: '중심 X', get: e => f((e as any).c.x), set: (e, v) => { (e as any).c = { ...(e as any).c, x: num(v) }; } },
+      { label: '중심 Y', get: e => f((e as any).c.y), set: (e, v) => { (e as any).c = { ...(e as any).c, y: num(v) }; } },
+      { label: '너비', get: e => f((e as any).w), set: (e, v) => { (e as any).w = Math.abs(num(v)); } },
+      { label: '높이', get: e => f((e as any).h), set: (e, v) => { (e as any).h = Math.abs(num(v)); } },
+      { label: '모형 보기 중심 X', get: e => f((e as any).vc.x), set: (e, v) => { (e as any).vc = { ...(e as any).vc, x: num(v) }; } },
+      { label: '모형 보기 중심 Y', get: e => f((e as any).vc.y), set: (e, v) => { (e as any).vc = { ...(e as any).vc, y: num(v) }; } },
     ];
     default: return [];
   }
@@ -231,6 +241,14 @@ export function stretchGrip(e: Entity, i: number, p: Pt) {
     case 'text': case 'insert': case 'point': e.p = p; break;
     case 'ellipse': e.c = p; break;
     case 'dim': if (i === 0) e.p1 = p; else if (i === 1) e.p2 = p; else e.dp = p; break;
+    case 'viewport': {
+      if (i === 4) { e.c = p; break; }
+      const sx = i === 0 || i === 3 ? 1 : -1, sy = i < 2 ? 1 : -1; // opposite corner stays
+      const o = { x: e.c.x + sx * e.w / 2, y: e.c.y + sy * e.h / 2 };
+      e.w = Math.max(1, Math.abs(p.x - o.x)); e.h = Math.max(1, Math.abs(p.y - o.y));
+      e.c = { x: (p.x + o.x) / 2, y: (p.y + o.y) / 2 };
+      break;
+    }
     case 'fill': {
       let k = i;
       for (const l of e.loops) { if (k < l.length) { l[k] = p; break; } k -= l.length; }

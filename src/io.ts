@@ -1,9 +1,10 @@
 // File import (DWG/DXF via LibreDWG WASM) and DXF export (AutoCAD R12 ASCII).
 import { LINETYPES, LT_NAMES } from './styles';
-import { Drawing, BYLAYER, type Entity, type Pt, type Block } from './model';
+import { Drawing, BYLAYER, type Entity, type Pt, type Block, type Layout } from './model';
 import { TAU, normAng, polar, dimGeometry, ellipsePoints, insertMatrix, transformEnt, apply } from './geom';
 import { Dwg_File_Type, LibreDwg } from '@mlightcad/libredwg-web';
 import { insertAttrTexts, symbolByKind, ensureSymbolBlock, ensureTitleBlock } from './electrical';
+import { PAPERS } from './plot';
 
 let libPromise: Promise<LibreDwg> | null = null;
 /** Lazily load the LibreDWG WASM module (served from /wasm/). */
@@ -202,6 +203,11 @@ function convertEnt(e: Any, rep: ImportReport): Entity[] {
     }
     case 'ATTDEF': return []; // attribute definitions: values come with each insert
     case 'VIEWPORT': case 'XLINE': case 'RAY': case '3DSOLID': case 'REGION': case 'WIPEOUT':
+    case 'VIEWPORT': {
+      const w = e.width ?? 0, h = e.height ?? 0, vh = e.viewHeight ?? 0;
+      if (!(w > 0 && h > 0 && vh > 0)) return skip();
+      return [{ id: 0, ...base, type: 'viewport', c: P(e.viewportCenter), w, h, vc: P(e.displayCenter ?? e.viewportCenter), scale: h / vh }];
+    }
     default:
       return skip();
   }
@@ -214,12 +220,48 @@ export async function importBytes(bytes: Uint8Array, kind: 'dwg' | 'dxf', wasmDi
   if (raw === undefined) throw new Error('파일을 읽을 수 없습니다.');
   let db: Any;
   try { db = lib.convert(raw as Any); } finally { try { lib.dwg_free(raw as Any); } catch { /* ignore */ } }
-  return { d: fromDatabase(db), rep: lastReport };
+  const paper = kind === 'dxf' ? scanDxfPaper(new TextDecoder().decode(bytes)) : undefined;
+  return { d: fromDatabase(db, paper), rep: lastReport };
+}
+
+/** For DXF files: which top-level ENTITIES records are in paper space (group 67 = 1), and the paper limits.
+ *  (LibreDWG's DXF reader drops the paper-space flag of R12 files.) */
+export function scanDxfPaper(txt: string): { flags: boolean[]; limmax?: Pt } | undefined {
+  const lines = txt.split(/\r?\n/);
+  let i = 0, inEnt = false;
+  const flags: boolean[] = [];
+  let cur = -1, limmax: Pt | undefined;
+  for (; i + 1 < lines.length; i += 2) {
+    const code = lines[i].trim(), val = lines[i + 1].trim();
+    if (code === '9' && val === '$PLIMMAX') {
+      const x = parseFloat(lines[i + 3]), y = parseFloat(lines[i + 5]);
+      if (x > 0 && y > 0) limmax = { x, y };
+    }
+    if (code === '2' && val === 'ENTITIES') { inEnt = true; continue; }
+    if (!inEnt) continue;
+    if (code === '0') {
+      if (val === 'ENDSEC') break;
+      if (val === 'VERTEX' || val === 'SEQEND' || val === 'ATTRIB') { cur = -1; continue; }
+      flags.push(false); cur = flags.length - 1;
+    } else if (code === '67' && cur >= 0 && val === '1') flags[cur] = true;
+  }
+  return flags.some(f => f) ? { flags, limmax } : undefined;
+}
+
+/** View height and center from an R12 VIEWPORT's ACAD MVIEW xdata. */
+function mviewXdata(e: Any): { vh: number; vc: Pt } | null {
+  for (const x of e.xdata || []) {
+    const v = (x.value || []) as Any[];
+    if (!v.some(t => t.code === 1000 && t.value === 'MVIEW')) continue;
+    const nums = v.filter(t => t.code === 1040).map(t => t.value as number);
+    if (nums.length >= 4 && nums[1] > 0) return { vh: nums[1], vc: { x: nums[2], y: nums[3] } };
+  }
+  return null;
 }
 
 let lastReport: ImportReport = { imported: 0, skipped: {} };
 
-export function fromDatabase(db: Any): Drawing {
+export function fromDatabase(db: Any, dxfPaper?: { flags: boolean[]; limmax?: Pt }): Drawing {
   const d = new Drawing();
   const rep: ImportReport = { imported: 0, skipped: {} };
   d.layers = [];
@@ -246,20 +288,63 @@ export function fromDatabase(db: Any): Drawing {
     if (s) { d.blocks.delete(name); ensureSymbolBlock(d, s); }
     else if (name === 'EZ_TITLE_A3') { d.blocks.delete(name); ensureTitleBlock(d); }
   }
+  // model space vs. paper space (layouts): entities are split by their owning block record
+  const records = (db.tables?.BLOCK_RECORD?.entries || []) as Any[];
+  const paperOwner = new Map<string, Layout>();
+  const layoutObjs = ((db.objects?.LAYOUT || []) as Any[]).filter(l => l.layoutName && !/^model$/i.test(l.layoutName)).sort((a, b) => (a.tabOrder ?? 0) - (b.tabOrder ?? 0));
+  const layouts: Layout[] = [];
+  for (const lo of layoutObjs) {
+    const ps = lo.plotSettings;
+    let pw = ps?.paperWidth || 0, ph = ps?.paperHeight || 0;
+    if (ps && ((ps.plotRotation ?? 0) % 2 === 1)) [pw, ph] = [ph, pw];
+    if (!(pw > 1 && ph > 1)) { pw = (lo.maxLimit?.x ?? 420) - (lo.minLimit?.x ?? 0); ph = (lo.maxLimit?.y ?? 297) - (lo.minLimit?.y ?? 0); }
+    if (!(pw > 1 && ph > 1)) { pw = 420; ph = 297; }
+    const L: Layout = { name: lo.layoutName, paper: paperName(pw, ph), pw, ph, ents: [] };
+    layouts.push(L);
+    if (lo.paperSpaceTableId) paperOwner.set(String(lo.paperSpaceTableId), L);
+  }
+  for (const r of records) {
+    if (!/^\*Paper_Space/i.test(r.name) || paperOwner.has(String(r.handle))) continue;
+    if (!(db.entities || []).some((e: Any) => String(e.ownerBlockRecordSoftId) === String(r.handle))) continue;
+    const L: Layout = { name: `배치${layouts.length + 1}`, paper: 'A3', pw: 420, ph: 297, ents: [] };
+    layouts.push(L); paperOwner.set(String(r.handle), L);
+  }
+  // DXF (R12) paper space: flagged by our own scan of group 67
+  let dxfL: Layout | null = null;
+  if (dxfPaper && !layouts.length && dxfPaper.flags.length === (db.entities || []).filter((e: Any) => e.type !== 'ATTRIB').length) {
+    const pw = dxfPaper.limmax?.x ?? 420, ph = dxfPaper.limmax?.y ?? 297;
+    dxfL = { name: '배치1', paper: paperName(pw, ph), pw, ph, ents: [] };
+    layouts.push(dxfL);
+  }
+  let top = -1;
   let lastInsert: Any = null;
+  let target: Entity[] = d.ents;
+  const firstVp = new Set<Layout>();
   for (const e of db.entities || []) {
     if (e.type === 'ATTRIB') {
       // DXF readers may list an insert's attributes again as separate entities: they are already handled with the insert
       if (lastInsert?.attribs?.some((a: Any) => a.tag === e.tag && (a.text?.text ?? '') === (e.text?.text ?? ''))) continue;
       if ((e.flags ?? 0) & 1) continue; // invisible attribute
-    } else lastInsert = e.type === 'INSERT' ? e : null;
+    } else {
+      lastInsert = e.type === 'INSERT' ? e : null;
+      top++;
+      const L = dxfL ? (dxfPaper!.flags[top] ? dxfL : undefined) : paperOwner.get(String(e.ownerBlockRecordSoftId ?? ''));
+      if (L && e.type === 'VIEWPORT' && !(e.viewHeight > 0)) {
+        const mv = mviewXdata(e);
+        if (mv) { e.viewHeight = mv.vh; e.displayCenter = mv.vc; }
+      }
+      target = L ? L.ents : d.ents;
+      if (L && e.type === 'VIEWPORT' && !firstVp.has(L)) { firstVp.add(L); continue; } // the layout's own paper viewport
+      if (!L && e.type === 'VIEWPORT') continue;
+    }
     for (const c of convertEnt(e, rep)) {
       c.id = d.newId();
-      d.ents.push(c);
+      target.push(c);
       rep.imported++;
       d.ensureLayer(c.layer);
     }
   }
+  if (layouts.length) d.layouts = layouts;
   lastReport = rep;
   return d;
 }
@@ -275,6 +360,12 @@ export function dxfStr(s: string): string {
     else o += '?';
   }
   return o;
+}
+
+/** Standard paper name for a size in mm (either orientation), else 'custom'. */
+export function paperName(w: number, h: number): string {
+  for (const [n, [a, b]] of Object.entries(PAPERS)) if ((Math.abs(a - w) < 2 && Math.abs(b - h) < 2) || (Math.abs(a - h) < 2 && Math.abs(b - w) < 2)) return n;
+  return '사용자';
 }
 
 const safeName = (s: string) => dxfStr(s).replace(/[<>/\\":;?*|=`]/g, '_');
@@ -295,9 +386,25 @@ const numStr = (v: number) => {
 
 const deg = (r: number) => (normAng(r) * 180) / Math.PI;
 
+/** When set, written entities go to paper space (group 67 = 1). */
+let paperSpace = false;
+
+function writeViewport(w: W, layer: string, c: Pt, wd: number, ht: number, id: number, vc: Pt, viewH: number) {
+  w.g(0, 'VIEWPORT'); w.g(8, safeName(layer)); w.g(67, 1); w.pt(c); w.g(40, wd); w.g(41, ht); w.g(68, id); w.g(69, id);
+  w.g(1001, 'ACAD'); w.g(1000, 'MVIEW'); w.g(1002, '{'); w.g(1070, 16);
+  w.g(1010, 0); w.g(1020, 0); w.g(1030, 0); // target
+  w.g(1010, 0); w.g(1020, 0); w.g(1030, 1); // view direction
+  w.g(1040, 0); w.g(1040, viewH); w.g(1040, vc.x); w.g(1040, vc.y);
+  w.g(1040, 50); w.g(1040, 0); w.g(1040, 0); // lens, front, back clip
+  w.g(1070, 0); w.g(1070, 100); w.g(1070, 1); w.g(1070, 3); w.g(1070, 0); w.g(1070, 0); w.g(1070, 0); w.g(1070, 0);
+  w.g(1040, 0); w.g(1040, 0); w.g(1040, 0); w.g(1040, 10); w.g(1040, 10); w.g(1040, 10); w.g(1040, 10);
+  w.g(1070, 0); w.g(1002, '{'); w.g(1002, '}'); w.g(1002, '}');
+}
+
 function writeEnt(w: W, d: Drawing, e: Entity) {
   const common = () => {
     w.g(8, safeName(e.layer));
+    if (paperSpace) w.g(67, 1);
     const lt = (e.lt ?? 'BYLAYER').toUpperCase();
     if (lt !== 'BYLAYER' && (lt === 'BYBLOCK' || LINETYPES[lt])) w.g(6, lt);
     if (e.color !== BYLAYER) w.g(62, e.color);
@@ -363,6 +470,7 @@ function writeEnt(w: W, d: Drawing, e: Entity) {
       writeEnt(w, d, { ...e, type: 'text', p: g.textPos, h: g.h, rot: g.rot, text: g.text, align: 1, style: undefined, lt: undefined });
       break;
     }
+    case 'viewport': break; // written by exportDxf (paper space only)
     case 'fill':
       for (const loop of e.loops) {
         if (loop.length === 4 || loop.length === 3) {
@@ -381,9 +489,19 @@ export function exportDxf(d: Drawing): string {
   w.g(9, '$INSUNITS'); w.g(70, 4);
   w.g(9, '$CLAYER'); w.g(8, safeName(d.currentLayer));
   w.g(9, '$LTSCALE'); w.g(40, d.ltscale);
+  d.syncLayout();
+  const paperL = d.layouts.find(l => l.ents.length);
+  if (paperL) {
+    w.g(9, '$TILEMODE'); w.g(70, 1);
+    w.g(9, '$PLIMMIN'); w.g(10, 0); w.g(20, 0);
+    w.g(9, '$PLIMMAX'); w.g(10, paperL.pw); w.g(20, paperL.ph);
+  }
   w.g(0, 'ENDSEC');
   // TABLES
   w.g(0, 'SECTION'); w.g(2, 'TABLES');
+  w.g(0, 'TABLE'); w.g(2, 'APPID'); w.g(70, 1);
+  w.g(0, 'APPID'); w.g(2, 'ACAD'); w.g(70, 0);
+  w.g(0, 'ENDTAB');
   w.g(0, 'TABLE'); w.g(2, 'LTYPE'); w.g(70, LT_NAMES.length);
   for (const name of LT_NAMES) {
     const lt = LINETYPES[name];
@@ -409,7 +527,8 @@ export function exportDxf(d: Drawing): string {
   // BLOCKS (only blocks that are referenced)
   const used = new Set<string>();
   const visit = (ents: Entity[]) => { for (const e of ents) if (e.type === 'insert' && !used.has(e.name)) { used.add(e.name); const b = d.blocks.get(e.name); if (b) visit(b.ents); } };
-  visit(d.ents);
+  visit(d.modelEnts);
+  if (paperL) visit(paperL.ents);
   w.g(0, 'SECTION'); w.g(2, 'BLOCKS');
   for (const name of used) {
     const b = d.blocks.get(name);
@@ -426,7 +545,7 @@ export function exportDxf(d: Drawing): string {
   w.g(0, 'ENDSEC');
   // ENTITIES
   w.g(0, 'SECTION'); w.g(2, 'ENTITIES');
-  for (const e of d.ents) {
+  const writeAll = (ents: Entity[]) => { for (const e of ents) {
     if (e.type === 'insert' && e.name.startsWith('*')) {
       // anonymous blocks (dimensions, tables) are written exploded for compatibility
       const b = d.blocks.get(e.name);
@@ -441,6 +560,17 @@ export function exportDxf(d: Drawing): string {
       continue;
     }
     writeEnt(w, d, e);
+  } };
+  writeAll(d.modelEnts);
+  if (paperL) {
+    paperSpace = true;
+    try {
+      // overall paper viewport (id 1), then the layout's viewports
+      writeViewport(w, '0', { x: paperL.pw / 2, y: paperL.ph / 2 }, paperL.pw * 1.1, paperL.ph * 1.1, 1, { x: paperL.pw / 2, y: paperL.ph / 2 }, paperL.ph * 1.1);
+      let id = 2;
+      for (const v of paperL.ents) if (v.type === 'viewport') writeViewport(w, v.layer, v.c, v.w, v.h, id++, v.vc, v.h / v.scale);
+      writeAll(paperL.ents.filter(e => e.type !== 'viewport'));
+    } finally { paperSpace = false; }
   }
   w.g(0, 'ENDSEC');
   w.g(0, 'EOF');

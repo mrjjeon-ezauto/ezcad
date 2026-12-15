@@ -1,10 +1,11 @@
+import { registerLayoutCommands, renderLayoutTabs, switchSpace, viewportAt, zoomViewport } from './layouts';
 import { registerStyleCommands, ltOptions } from './stylecmds';
 import { Editor } from './editor';
 import { COMMANDS, findCommand, runCommand, registerCommand, type CmdDef } from './commands';
 import { icon } from './icons';
 import { renderAppBar, renderTabs as renderRibbonTabs, renderRibbon, highlight, type RibbonHost } from './ribbon';
 import { aciToCss, ACI_NAMES } from './aci';
-import { BYLAYER, Drawing } from './model';
+import { BYLAYER, Drawing, type ViewportEnt } from './model';
 import { importBytes, exportDxf } from './io';
 import { fmtNum } from './geom';
 import { plotPdf, extents, type PlotOptions } from './plot';
@@ -90,6 +91,7 @@ ed.onChange = () => {
   refreshLayerUi();
   highlightRibbon();
   props?.refresh();
+  renderLayoutTabs($('#laytabs'), ed, name => { switchSpace(ed, name); ed.onChange(); });
 };
 
 function updateTitle() {
@@ -330,7 +332,8 @@ registerCommand({
     const r = await plotDialog();
     if (!r) return;
     let area = extents(ed.d);
-    if (r.area === 'display') {
+    if (ed.d.space) { /* layout: whole sheet at 1:1 */ }
+    else if (r.area === 'display') {
       const a = ed.view.toWorld(0, ed.view.h), b = ed.view.toWorld(ed.view.w, 0);
       area = { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
     } else if (r.area === 'window') {
@@ -340,7 +343,11 @@ registerCommand({
       if (!b || typeof b === 'string') return;
       area = { x1: Math.min(a.x, b.x), y1: Math.min(a.y, b.y), x2: Math.max(a.x, b.x), y2: Math.max(a.y, b.y) };
     }
-    const opts: PlotOptions = { paper: r.paper, landscape: r.landscape, area, scale: r.scale, mono: r.mono, lineWidth: r.lineWidth, margin: 10, center: r.center };
+    const lay = ed.d.layout(ed.d.space);
+    const opts: PlotOptions = lay
+      ? { paper: lay.paper, landscape: lay.pw > lay.ph, size: [lay.pw, lay.ph], area: { x1: 0, y1: 0, x2: lay.pw, y2: lay.ph }, scale: 1, mono: r.mono, lineWidth: r.lineWidth, margin: 0, center: false }
+      : { paper: r.paper, landscape: r.landscape, area, scale: r.scale, mono: r.mono, lineWidth: r.lineWidth, margin: 10, center: r.center };
+    if (lay) ed.log(`배치 "${lay.name}" 를 ${lay.paper} (${lay.pw}×${lay.ph}mm) 1:1 로 출력합니다.`);
     ed.log('PDF 만드는 중...');
     const pdf = await plotPdf(ed.d, opts, new URL('./fonts/NanumGothic-Regular.ttf', document.baseURI).href);
     const base = (ed.fileName ?? '도면1').replace(/\.(dwg|dxf|pdf)$/i, '');
@@ -589,6 +596,7 @@ function syncToggles() {
 document.querySelectorAll<HTMLButtonElement>('[data-toggle]').forEach(b => { b.onclick = () => { toggle(b.dataset.toggle!); canvas.focus(); }; });
 
 // ---------------- mouse ----------------
+const activeViewport = () => (ed.d.space && ed.ov.activeVp ? (ed.d.ents.find(e => e.id === ed.ov.activeVp && e.type === 'viewport') as ViewportEnt | undefined) ?? null : null);
 let panning: { x: number; y: number } | null = null;
 let lastMiddle = 0;
 const rect = () => canvas.getBoundingClientRect();
@@ -612,7 +620,12 @@ canvas.addEventListener('mousedown', ev => {
 window.addEventListener('mouseup', ev => { if (ev.button === 1) panning = null; });
 canvas.addEventListener('mousemove', ev => {
   const r = rect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
-  if (panning) { ed.view.ox += x - panning.x; ed.view.oy += y - panning.y; panning = { x, y }; }
+  const avp = panning && activeViewport();
+  if (panning && avp) {
+    const k = ed.view.scale * avp.scale;
+    avp.vc = { x: avp.vc.x - (x - panning.x) / k, y: avp.vc.y + (y - panning.y) / k };
+    panning = { x, y }; ed.dirty = true; ed.redraw();
+  } else if (panning) { ed.view.ox += x - panning.x; ed.view.oy += y - panning.y; panning = { x, y }; }
   ed.mouseMove(x, y);
 });
 canvas.addEventListener('mouseleave', () => { ed.ov.cursor = null; ed.ov.snap = null; ed.redraw(); });
@@ -620,6 +633,11 @@ canvas.addEventListener('wheel', ev => {
   ev.preventDefault();
   const r = rect();
   const f = ev.ctrlKey ? Math.exp(-ev.deltaY * 0.01) : Math.exp(-Math.sign(ev.deltaY) * Math.min(Math.abs(ev.deltaY), 100) * 0.0025);
+  const avp = activeViewport();
+  if (avp) {
+    zoomViewport(avp, ed.view.toWorld(ev.clientX - r.left, ev.clientY - r.top), f);
+    ed.dirty = true; ed.redraw(); return;
+  }
   if (!ev.ctrlKey && Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) { ed.view.ox -= ev.deltaX; ed.view.oy -= ev.deltaY; }
   else ed.view.zoomAt(ev.clientX - r.left, ev.clientY - r.top, f);
   ed.mouseMove(ev.clientX - r.left, ev.clientY - r.top);
@@ -687,6 +705,14 @@ canvas.addEventListener('contextmenu', ev => ev.preventDefault());
 canvas.addEventListener('dblclick', async ev => {
   if (ed.busy) return;
   const r = rect();
+  if (ed.d.space) {
+    ed.cancelWindow();
+    // AutoCAD: double-click inside a viewport activates it, outside returns to paper
+    const vp = viewportAt(ed.d, ed.view.toWorld(ev.clientX - r.left, ev.clientY - r.top));
+    const was = ed.ov.activeVp;
+    ed.ov.activeVp = vp && vp.id !== was ? vp.id : (vp && vp.id === was ? was : null);
+    if (ed.ov.activeVp !== was) { ed.ov.selection.clear(); ed.log(ed.ov.activeVp ? '뷰포트 활성: 휠 = 확대/축소, 가운데 버튼 끌기 = 이동. 밖을 더블클릭하면 끝.' : '종이 공간'); ed.redraw(); return; }
+  }
   const e = insertAt(ed, ed.view.toWorld(ev.clientX - r.left, ev.clientY - r.top));
   if (e && (e.attrs || ed.d.blocks.get(e.name)?.attdefs?.length)) { ed.ov.selection.clear(); await editAttributes(ed, e); }
 });
@@ -799,6 +825,7 @@ applyLayout();
 registerClipboardCommands();
 registerMoreCommands();
 registerStyleCommands(() => { refreshLayerUi(); props?.refresh(); });
+registerLayoutCommands({ ed: () => ed, changed: () => ed.onChange() });
 registerElectricalCommands(() => toggleSymPanel(true));
 initShortcuts();
 docs.push(newDoc());

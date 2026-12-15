@@ -5,7 +5,7 @@ import type { Drawing, Entity, Pt } from './model';
 import { aciToCss } from './aci';
 import {
   arcPoints, ellipsePoints, polySegs, insertMatrix, apply, matMul, IDENT, type Mat, matScaleFactor, matAngle,
-  matDet, dimGeometry, entBox, emptyBox, boxAdd, boxValid, type Box, TAU, textWidth,
+  matDet, dimGeometry, vpCorners, vpMatrix, entBox, emptyBox, boxAdd, boxValid, type Box, TAU, textWidth,
 } from './geom';
 
 export interface Overlay {
@@ -19,6 +19,8 @@ export interface Overlay {
   ortho: boolean;
   /** Pick box only (no crosshair) while selecting. */
   picking: boolean;
+  /** Layout viewport being panned/zoomed (double-click inside a viewport). */
+  activeVp?: number | null;
 }
 
 export class View {
@@ -64,6 +66,8 @@ export class View {
   }
 
   zoomExtents(d: Drawing) {
+    const L = d.layout(d.space);
+    if (L) { this.zoomBox({ x1: -L.pw * 0.03, y1: -L.ph * 0.03, x2: L.pw * 1.03, y2: L.ph * 1.03 }); return; }
     const b = emptyBox();
     for (const e of d.ents) {
       if (!d.isVisible(e)) continue;
@@ -82,7 +86,9 @@ export class View {
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     c.fillStyle = this.bg;
     c.fillRect(0, 0, this.w, this.h);
-    if (this.grid) this.drawGrid();
+    const L = d.layout(d.space);
+    if (L) this.drawPaper(d, L.pw, L.ph, ov);
+    else if (this.grid) this.drawGrid();
     this.drawAxes();
 
     for (const e of d.ents) {
@@ -107,6 +113,38 @@ export class View {
     if (ov.snap) this.drawSnap(ov.snap);
     if (ov.cursor) this.drawCursor(ov.cursor, ov.picking);
   }
+
+  /** Paper sheet plus the model seen through each viewport (paper space). */
+  private drawPaper(d: Drawing, pw: number, ph: number, ov: Overlay) {
+    const c = this.ctx;
+    c.fillStyle = '#0d1014';
+    c.fillRect(0, 0, this.w, this.h);
+    const a = this.toScreen({ x: 0, y: ph }), b = this.toScreen({ x: pw, y: 0 });
+    c.fillStyle = 'rgba(0,0,0,0.5)';
+    c.fillRect(a.x + 5, a.y + 5, b.x - a.x, b.y - a.y);
+    c.fillStyle = this.bg;
+    c.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+    c.strokeStyle = '#59636e'; c.lineWidth = 1; c.setLineDash([]);
+    c.strokeRect(a.x + 0.5, a.y + 0.5, b.x - a.x, b.y - a.y);
+    for (const vp of d.ents) {
+      if (vp.type !== 'viewport' || !d.isVisible(vp)) continue;
+      const q = vpCorners(vp).map(p => this.toScreen(p));
+      const x1 = Math.min(...q.map(p => p.x)), x2 = Math.max(...q.map(p => p.x)), y1 = Math.min(...q.map(p => p.y)), y2 = Math.max(...q.map(p => p.y));
+      if (x2 < 0 || y2 < 0 || x1 > this.w || y1 > this.h) continue;
+      c.save();
+      c.beginPath(); c.rect(x1, y1, x2 - x1, y2 - y1); c.clip();
+      const m = vpMatrix(vp);
+      this.paperLt = true;
+      for (const e of d.modelEnts) if (d.isVisible(e)) this.drawEnt(d, e, m, 7, null);
+      this.paperLt = false;
+      c.restore();
+      if (ov.activeVp === vp.id) {
+        c.save(); c.strokeStyle = '#ffd24d'; c.lineWidth = 3; c.setLineDash([]); c.strokeRect(x1, y1, x2 - x1, y2 - y1); c.restore();
+      }
+    }
+  }
+  /** Inside a layout viewport linetype dashes stay paper-sized (PSLTSCALE = 1). */
+  private paperLt = false;
 
   private drawGrid() {
     const c = this.ctx;
@@ -168,7 +206,7 @@ export class View {
     const aci = d.colorOf(e, parentColor);
     this.style(aciToCss(aci), mode);
     const ltName = d.ltOf(e, parentLt);
-    if (!mode || mode === 'hover') this.lineDash(ltName, d.ltscale * matScaleFactor(m));
+    if (!mode || mode === 'hover') this.lineDash(ltName, this.paperLt ? d.ltscale : d.ltscale * matScaleFactor(m));
     switch (e.type) {
       case 'line': this.path([e.p1, e.p2], m); c.stroke(); break;
       case 'circle': this.path(arcPoints(e.c, e.r, 0, TAU, this.circleSegs(e.r * matScaleFactor(m))), m, true); c.stroke(); break;
@@ -205,6 +243,11 @@ export class View {
         for (const l of g.lines) { this.path(l, m); c.stroke(); }
         for (const a of g.arrows) { this.path(a, m, true); c.fill(); }
         this.drawText(g.textPos, g.h, g.rot, g.text, 1, m);
+        break;
+      }
+      case 'viewport': {
+        c.setLineDash([]);
+        this.path(vpCorners(e), m, true); c.stroke();
         break;
       }
       case 'fill': {
@@ -325,5 +368,6 @@ export function gripPoints(e: Entity): Pt[] {
     case 'ellipse': return [e.c];
     case 'dim': return [e.p1, e.p2, e.dp];
     case 'fill': return e.loops.flat().slice(0, 50);
+    case 'viewport': return [...vpCorners(e), e.c];
   }
 }

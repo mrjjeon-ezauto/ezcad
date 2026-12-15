@@ -51,8 +51,14 @@ export interface DimEnt extends Base {
 /** Filled triangle/quad (SOLID) or hatch boundary rendered as fill. */
 export interface FillEnt extends Base { type: 'fill'; loops: Pt[][] }
 
+/** Layout viewport (paper space): rectangle c±w/2,h/2 on paper showing model space around vc at `scale` paper units per model unit. */
+export interface ViewportEnt extends Base { type: 'viewport'; c: Pt; w: number; h: number; vc: Pt; scale: number; locked?: boolean }
+
 export type Entity =
-  | LineEnt | CircleEnt | ArcEnt | PolyEnt | TextEnt | InsertEnt | PointEnt | EllipseEnt | DimEnt | FillEnt;
+  | LineEnt | CircleEnt | ArcEnt | PolyEnt | TextEnt | InsertEnt | PointEnt | EllipseEnt | DimEnt | FillEnt | ViewportEnt;
+
+/** A paper-space layout (배치) with its own entities and paper size in mm. */
+export interface Layout { name: string; paper: string; pw: number; ph: number; ents: Entity[] }
 
 /** Entity without id (distributes over the union). */
 export type NewEnt<T extends Entity = Entity> = T extends unknown ? Omit<T, 'id'> & { id?: number } : never;
@@ -120,6 +126,26 @@ export class Drawing {
   }
   private nextId = 1;
 
+  // ---- layouts (paper space) ----
+  layouts: Layout[] = [{ name: '배치1', paper: 'A3', pw: 420, ph: 297, ents: [] }];
+  /** null = model space; otherwise the active layout's name. `ents` always holds the active space. */
+  space: string | null = null;
+  private modelStash: Entity[] | null = null;
+  get modelEnts(): Entity[] { return this.space ? this.modelStash! : this.ents; }
+  set modelEnts(v: Entity[]) { if (this.space) this.modelStash = v; else this.ents = v; }
+  layout(name: string | null): Layout | undefined { return name ? this.layouts.find(l => l.name === name) : undefined; }
+  /** Keep the active layout's entity list in step with `ents` (commands may replace the array). */
+  syncLayout() { const L = this.layout(this.space); if (L) L.ents = this.ents; }
+  setSpace(name: string | null) {
+    if (name && !this.layout(name)) name = null;
+    if (this.space === name) return;
+    if (this.space) { this.syncLayout(); this.ents = this.modelStash!; this.modelStash = null; }
+    if (name) { this.modelStash = this.ents; this.ents = this.layout(name)!.ents; }
+    this.space = name;
+  }
+  /** All entities in every space (for id allocation and searches). */
+  allEnts(): Entity[] { this.syncLayout(); return [...this.modelEnts, ...this.layouts.flatMap(l => l.ents)]; }
+
   newId(): number { return this.nextId++; }
 
   add<T extends Entity = Entity>(e: NewEnt<T>): T {
@@ -165,19 +191,23 @@ export class Drawing {
   undoCount(): number { return this.undoStack.length; }
 
   snapshot(): string {
-    return JSON.stringify({ ents: this.ents, layers: this.layers, blocks: [...this.blocks.values()], cl: this.currentLayer, ts: this.textStyles, ds: this.dimStyles, lts: this.ltscale });
+    this.syncLayout();
+    return JSON.stringify({ ents: this.modelEnts, layouts: this.layouts, space: this.space, layers: this.layers, blocks: [...this.blocks.values()], cl: this.currentLayer, ts: this.textStyles, ds: this.dimStyles, lts: this.ltscale });
   }
 
   restore(s: string) {
     const o = JSON.parse(s);
     this.ents = o.ents;
+    this.space = null; this.modelStash = null;
+    if (o.layouts) this.layouts = o.layouts;
+    if (o.space) this.setSpace(o.space);
     this.layers = o.layers;
     this.blocks = new Map((o.blocks as Block[]).map(b => [b.name, b]));
     this.currentLayer = o.cl;
     if (o.ts) this.textStyles = o.ts;
     if (o.ds) this.dimStyles = o.ds;
     if (o.lts) this.ltscale = o.lts;
-    this.nextId = Math.max(0, ...this.ents.map(e => e.id)) + 1;
+    this.nextId = this.allEnts().reduce((m, e) => Math.max(m, e.id), 0) + 1;
   }
 
   /** Call before every modifying operation. */

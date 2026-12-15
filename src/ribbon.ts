@@ -59,6 +59,13 @@ export const TABS: Tab[] = [
     ],
   },
   {
+    id: 'layout', title: '배치', panels: [
+      { title: '배치', large: ['NEWLAYOUT', 'PAGESETUP'], small: ['LAYOUT', 'MODEL', 'TITLEBLOCK'] },
+      { title: '뷰포트', large: ['MVIEW', 'VPSCALE'], small: ['MSPACE', 'PSPACE', 'VPMAX'] },
+      { title: '출력', large: ['PLOT'], small: [] },
+    ],
+  },
+  {
     id: 'view', title: '보기', panels: [
       { title: '탐색', large: ['ZOOMEXTENTS', 'PAN'], small: ['ZOOM', 'REGEN'] },
       { title: '도면', large: ['NEW'], small: ['NEXTDOC', 'PREVDOC', 'CLOSE'], more: ['CLOSEALL'] },

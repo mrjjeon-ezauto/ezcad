@@ -156,6 +156,7 @@ export function transformEnt(e: Entity, m: Mat) {
       if (e.angle !== null) e.angle = ang(e.angle);
       break;
     case 'fill': e.loops = e.loops.map(l => l.map(p => apply(m, p))); break;
+    case 'viewport': e.c = apply(m, e.c); e.w *= s; e.h *= s; e.scale *= s; break;
   }
 }
 
@@ -201,7 +202,19 @@ export function entPaths(d: Drawing, e: Entity, depth = 0): Pt[][] {
     case 'ellipse': return [ellipsePoints(e.c, e.major, e.ratio, e.t1, e.t2)];
     case 'dim': return dimGeometry(e, d.dimStyle(e.style)).lines;
     case 'fill': return e.loops.map(l => [...l, l[0]]);
+    case 'viewport': { const c = vpCorners(e); return [[...c, c[0]]]; }
   }
+}
+
+/** Corners (LL, LR, UR, UL) of a layout viewport on paper. */
+export function vpCorners(e: { c: Pt; w: number; h: number }): Pt[] {
+  const hw = e.w / 2, hh = e.h / 2;
+  return [pt(e.c.x - hw, e.c.y - hh), pt(e.c.x + hw, e.c.y - hh), pt(e.c.x + hw, e.c.y + hh), pt(e.c.x - hw, e.c.y + hh)];
+}
+
+/** Matrix mapping model coordinates into a viewport on paper. */
+export function vpMatrix(e: { c: Pt; vc: Pt; scale: number }): Mat {
+  return matMul(matTranslate(e.c.x, e.c.y), matMul(matScale(e.scale, e.scale), matTranslate(-e.vc.x, -e.vc.y)));
 }
 
 export function insertMatrix(e: { p: Pt; sx: number; sy: number; rot: number }, base: Pt): Mat {
