@@ -1,0 +1,483 @@
+import { Editor } from './editor';
+import { COMMANDS, findCommand, runCommand, registerCommand, type CmdDef } from './commands';
+import { icon } from './icons';
+import { aciToCss, ACI_NAMES } from './aci';
+import { BYLAYER, Drawing } from './model';
+import { importBytes, exportDxf } from './io';
+import { fmtNum } from './geom';
+import {
+  isTauri, openFileDialog, readPath, saveDialog, writeDrawing, findOdaConverter, setWindowTitle, checkForUpdate, openUrl, type DwgVersion,
+} from './platform';
+
+declare const __APP_VERSION__: string;
+export const VERSION = __APP_VERSION__;
+
+const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
+const canvas = $<HTMLCanvasElement>('#cv');
+const ed = new Editor(canvas);
+const cmdInput = $<HTMLInputElement>('#cmdinput');
+const history = $('#history');
+let lastCmd: CmdDef | null = null;
+
+// ---------------- settings ----------------
+const settingsKey = 'ezcad.settings';
+const saved = JSON.parse(localStorage.getItem(settingsKey) || '{}');
+const appSettings = {
+  odaPath: (saved.odaPath as string) || '',
+  dwgVersion: (saved.dwgVersion as DwgVersion) || 'ACAD2018',
+};
+ed.settings.ortho = !!saved.ortho;
+ed.settings.osnap = saved.osnap ?? true;
+ed.settings.gridSnap = !!saved.gridSnap;
+ed.view.grid = saved.grid ?? true;
+const persist = () => localStorage.setItem(settingsKey, JSON.stringify({
+  ...appSettings, ortho: ed.settings.ortho, osnap: ed.settings.osnap, gridSnap: ed.settings.gridSnap, grid: ed.view.grid,
+}));
+
+// ---------------- dialogs ----------------
+function dialog(title: string, body: string, buttons: string[], input?: string): Promise<{ btn: number; value: string }> {
+  return new Promise(resolve => {
+    const back = document.createElement('div');
+    back.className = 'dlg-back';
+    const box = document.createElement('div');
+    box.className = 'dlg';
+    box.innerHTML = `<h3></h3><p></p>${input !== undefined ? '<input />' : ''}<div class="row"></div>`;
+    box.querySelector('h3')!.textContent = title;
+    box.querySelector('p')!.textContent = body;
+    const inp = box.querySelector('input');
+    if (inp) inp.value = input!;
+    const row = box.querySelector('.row')!;
+    buttons.forEach((b, i) => {
+      const btn = document.createElement('button');
+      btn.textContent = b;
+      if (i === 0) btn.className = 'primary';
+      btn.onclick = () => { back.remove(); resolve({ btn: i, value: inp?.value ?? '' }); canvas.focus(); };
+      row.appendChild(btn);
+    });
+    back.appendChild(box);
+    document.body.appendChild(back);
+    (inp ?? row.querySelector('button'))!.focus();
+  });
+}
+
+// ---------------- log / prompt ----------------
+ed.onLog = s => {
+  const div = document.createElement('div');
+  div.textContent = s;
+  history.appendChild(div);
+  while (history.childElementCount > 300) history.firstElementChild!.remove();
+  history.scrollTop = history.scrollHeight;
+};
+ed.onPrompt = s => { $('#prompt').textContent = s; };
+ed.onCursor = p => { $('#coords').textContent = `${fmtNum(p.x, 4)}, ${fmtNum(p.y, 4)}`; };
+ed.onChange = () => {
+  updateTitle();
+  const n = ed.ov.selection.size;
+  $('#selinfo').textContent = n ? `${n}개 선택됨` : '';
+  refreshLayerUi();
+  highlightRibbon();
+};
+
+function updateTitle() {
+  const name = ed.fileName ?? '도면1.dwg';
+  $('#doctitle').textContent = `${name}${ed.dirty ? ' *' : ''}`;
+  setWindowTitle(`EZCAD v${VERSION} - ${name}${ed.dirty ? ' *' : ''}`);
+}
+
+// ---------------- file commands ----------------
+let currentPath: string | null = null;
+
+async function confirmDiscard(): Promise<boolean> {
+  if (!ed.dirty) return true;
+  const r = await dialog('저장되지 않은 변경', '현재 도면의 변경 내용을 저장하시겠습니까?', ['저장', '저장 안 함', '취소']);
+  if (r.btn === 2) return false;
+  if (r.btn === 0) return save(false);
+  return true;
+}
+
+function loadDrawing(d: Drawing, name: string | null, path: string | null) {
+  ed.d = d;
+  ed.d.clearHistory();
+  ed.fileName = name;
+  currentPath = path;
+  ed.dirty = false;
+  ed.ov.selection.clear();
+  ed.view.zoomExtents(ed.d);
+  ed.onChange();
+  ed.redraw();
+}
+
+async function openDrawing(file: { name: string; path: string | null; bytes: Uint8Array }) {
+  const kind = file.name.toLowerCase().endsWith('.dxf') ? 'dxf' : 'dwg';
+  ed.log(`열기: ${file.name} ...`);
+  try {
+    const { d, rep } = await importBytes(file.bytes, kind, wasmDir());
+    loadDrawing(d, file.name, file.path);
+    const skipped = Object.entries(rep.skipped).map(([k, v]) => `${k} ${v}`).join(', ');
+    ed.log(`${rep.imported}개 객체를 읽었습니다.${skipped ? ' (미지원/생략: ' + skipped + ')' : ''}`);
+  } catch (e) {
+    ed.log('열기 실패: ' + (e as Error).message);
+    await dialog('열기 실패', `${file.name}\n${(e as Error).message}`, ['확인']);
+  }
+}
+
+function wasmDir() { return new URL('./wasm', document.baseURI).href; }
+
+async function save(saveAs: boolean): Promise<boolean> {
+  let path = currentPath;
+  const defName = (ed.fileName ?? '도면1.dwg').replace(/\.(dxf|dwg)$/i, '') + '.dwg';
+  if (!path || saveAs || !isTauri) {
+    path = await saveDialog(defName);
+    if (!path) return false;
+  }
+  const dxf = exportDxf(ed.d);
+  if (isTauri && path.toLowerCase().endsWith('.dwg')) {
+    const oda = await findOdaConverter(appSettings.odaPath || null);
+    if (!oda) {
+      const r = await dialog('DWG 저장 도구 필요',
+        'DWG로 저장하려면 무료 프로그램 "ODA File Converter"가 한 번 설치되어 있어야 합니다.\n설치 후 다시 저장하세요. 지금은 DXF로 저장할 수도 있습니다 (AutoCAD에서 그대로 열립니다).',
+        ['DXF로 저장', 'ODA 다운로드 페이지 열기', '취소']);
+      if (r.btn === 1) { openUrl('https://www.opendesign.com/guestfiles/oda_file_converter'); return false; }
+      if (r.btn === 2) return false;
+      path = path.replace(/\.dwg$/i, '.dxf');
+    }
+  }
+  try {
+    await writeDrawing(path, dxf, appSettings.dwgVersion, appSettings.odaPath || null);
+  } catch (e) {
+    await dialog('저장 실패', String((e as Error).message ?? e), ['확인']);
+    return false;
+  }
+  currentPath = isTauri ? path : null;
+  ed.fileName = path.split(/[\\/]/).pop() || path;
+  ed.dirty = false;
+  ed.log(`저장됨: ${path}`);
+  ed.onChange();
+  return true;
+}
+
+registerCommand({ name: 'NEW', ko: '새 도면', aliases: ['QNEW'], fn: async () => { if (await confirmDiscard()) { loadDrawing(new Drawing(), null, null); } } });
+registerCommand({ name: 'OPEN', ko: '열기', aliases: [], fn: async () => { if (!(await confirmDiscard())) return; const f = await openFileDialog(); if (f) await openDrawing(f); } });
+registerCommand({ name: 'QSAVE', ko: '저장', aliases: ['SAVE'], fn: async () => { await save(false); } });
+registerCommand({ name: 'SAVEAS', ko: '다른 이름으로 저장', aliases: [], fn: async () => { await save(true); } });
+registerCommand({ name: 'LAYER', ko: '도면층', aliases: ['LA'], fn: async () => { toggleLayerPanel(true); } });
+registerCommand({
+  name: 'OPTIONS', ko: '옵션', aliases: ['OP'], fn: async () => {
+    const found = await findOdaConverter(appSettings.odaPath || null);
+    const r = await dialog('옵션',
+      `DWG 저장 버전: ${appSettings.dwgVersion}\nODA File Converter: ${found ?? '찾을 수 없음'}\n\n아래에 ODA File Converter 실행 파일 경로를 직접 지정할 수 있습니다 (비워두면 자동 검색).`,
+      ['저장', '취소'], appSettings.odaPath);
+    if (r.btn === 0) { appSettings.odaPath = r.value.trim(); persist(); }
+    const v = await ed.getString('DWG 저장 버전 [ACAD2018/ACAD2013/ACAD2010/ACAD2007/ACAD2004/ACAD2000]', appSettings.dwgVersion);
+    if (v && /^ACAD20(18|13|10|07|04|00)$/i.test(v)) { appSettings.dwgVersion = v.toUpperCase() as DwgVersion; persist(); }
+  },
+});
+registerCommand({ name: 'ABOUT', ko: '정보', aliases: [], fn: async () => { await dialog('EZCAD', `EZCAD v${VERSION}\n윈도우·맥 공용 2D CAD`, ['확인']); } });
+
+// ---------------- ribbon ----------------
+const GROUPS: { title: string; cmds: string[] }[] = [
+  { title: '그리기', cmds: ['LINE', 'PLINE', 'CIRCLE', 'ARC', 'RECTANG', 'POLYGON', 'TEXT', 'POINT'] },
+  { title: '수정', cmds: ['MOVE', 'COPY', 'ROTATE', 'SCALE', 'MIRROR', 'OFFSET', 'TRIM', 'EXTEND', 'FILLET', 'EXPLODE', 'ERASE'] },
+  { title: '주석', cmds: ['DIMLINEAR', 'DIMALIGNED'] },
+  { title: '블록', cmds: ['BLOCK', 'INSERT'] },
+  { title: '유틸리티', cmds: ['DIST', 'ZOOMEXTENTS', 'ZOOM', 'UNDO', 'REDO'] },
+];
+
+function buildRibbon() {
+  const rib = $('#ribbon');
+  rib.innerHTML = '';
+  for (const g of GROUPS) {
+    const grp = document.createElement('div');
+    grp.className = 'rgroup';
+    const btns = document.createElement('div');
+    btns.className = 'rbtns';
+    for (const name of g.cmds) {
+      const def = COMMANDS.find(c => c.name === name)!;
+      const b = document.createElement('button');
+      b.className = 'rbtn';
+      b.dataset.cmd = name;
+      b.title = `${def.ko} (${name}${def.aliases.length ? ', ' + def.aliases[0] : ''})`;
+      b.innerHTML = icon(name) + `<span>${def.ko}</span>`;
+      b.onclick = () => startCommand(def);
+      btns.appendChild(b);
+    }
+    grp.appendChild(btns);
+    const t = document.createElement('div');
+    t.className = 'rtitle';
+    t.textContent = g.title;
+    grp.appendChild(t);
+    rib.appendChild(grp);
+  }
+  // layer / properties group
+  const grp = document.createElement('div');
+  grp.className = 'rgroup';
+  grp.innerHTML = `<div class="rbtns" style="flex-direction:column;align-items:stretch">
+      <div style="display:flex;gap:4px;align-items:center"><button class="rbtn" data-cmd="LAYER" title="도면층 관리 (LA)" style="width:40px;height:40px">${icon('LAYER')}</button>
+      <div style="display:flex;flex-direction:column"><select id="layersel" title="현재 도면층"></select><select id="colorsel" title="현재 색상"></select></div></div>
+    </div><div class="rtitle">도면층 · 특성</div>`;
+  rib.appendChild(grp);
+  grp.querySelector<HTMLButtonElement>('[data-cmd=LAYER]')!.onclick = () => toggleLayerPanel();
+  const cs = grp.querySelector<HTMLSelectElement>('#colorsel')!;
+  cs.innerHTML = `<option value="256">ByLayer</option>` + [1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => `<option value="${i}">■ ${i} ${ACI_NAMES[i]}</option>`).join('');
+  cs.onchange = () => {
+    const c = parseInt(cs.value);
+    if (ed.ov.selection.size) {
+      ed.d.checkpoint();
+      for (const e of ed.d.ents) if (ed.ov.selection.has(e.id)) e.color = c;
+      ed.modified(); ed.redraw();
+    } else ed.d.currentColor = c;
+  };
+  grp.querySelector<HTMLSelectElement>('#layersel')!.onchange = ev => {
+    const v = (ev.target as HTMLSelectElement).value;
+    if (ed.ov.selection.size) {
+      ed.d.checkpoint();
+      for (const e of ed.d.ents) if (ed.ov.selection.has(e.id)) e.layer = v;
+      ed.modified(); ed.redraw();
+    } else ed.d.currentLayer = v;
+    refreshLayerUi();
+  };
+}
+
+function highlightRibbon() {
+  document.querySelectorAll<HTMLElement>('.rbtn').forEach(b => b.classList.toggle('active', b.dataset.cmd === ed.cmdName));
+}
+
+// ---------------- layers ----------------
+function toggleLayerPanel(force?: boolean) {
+  const p = $('#layerpanel');
+  const show = force ?? p.classList.contains('hidden');
+  p.classList.toggle('hidden', !show);
+  requestAnimationFrame(() => { resize(); });
+  refreshLayerUi();
+}
+$('#layerclose').onclick = () => toggleLayerPanel(false);
+$('#addlayer').onclick = () => {
+  const inp = $<HTMLInputElement>('#newlayer');
+  const n = inp.value.trim();
+  if (!n) return;
+  ed.d.checkpoint();
+  ed.d.ensureLayer(n, 7);
+  inp.value = '';
+  ed.modified();
+};
+
+function refreshLayerUi() {
+  const sel = document.querySelector<HTMLSelectElement>('#layersel');
+  if (sel) {
+    sel.innerHTML = '';
+    for (const l of ed.d.layers) {
+      const o = document.createElement('option');
+      o.value = l.name; o.textContent = `${l.on ? '●' : '○'} ${l.name}`;
+      sel.appendChild(o);
+    }
+    sel.value = ed.d.currentLayer;
+  }
+  const cs = document.querySelector<HTMLSelectElement>('#colorsel');
+  if (cs && document.activeElement !== cs) cs.value = String(ed.d.currentColor === BYLAYER ? 256 : ed.d.currentColor);
+  const tb = document.querySelector('#layertable tbody');
+  if (!tb || $('#layerpanel').classList.contains('hidden')) return;
+  tb.innerHTML = '';
+  for (const l of ed.d.layers) {
+    const tr = document.createElement('tr');
+    if (l.name === ed.d.currentLayer) tr.className = 'cur';
+    tr.innerHTML = `<td>${l.name === ed.d.currentLayer ? '✔' : ''}</td><td></td><td>${l.on ? '💡' : '⚫'}</td><td>${l.locked ? '🔒' : '🔓'}</td><td><span class="swatch" style="background:${aciToCss(l.color)}"></span> ${l.color}</td>`;
+    tr.children[1].textContent = l.name;
+    const tds = tr.children;
+    (tds[0] as HTMLElement).onclick = (tds[1] as HTMLElement).ondblclick = () => { ed.d.currentLayer = l.name; refreshLayerUi(); };
+    (tds[2] as HTMLElement).onclick = () => { ed.d.checkpoint(); l.on = !l.on; ed.modified(); ed.redraw(); };
+    (tds[3] as HTMLElement).onclick = () => { ed.d.checkpoint(); l.locked = !l.locked; ed.modified(); };
+    (tds[4] as HTMLElement).onclick = async () => {
+      const r = await dialog('도면층 색상', `${l.name} 도면층의 색상 번호 (1~255)`, ['확인', '취소'], String(l.color));
+      const c = parseInt(r.value);
+      if (r.btn === 0 && c >= 1 && c <= 255) { ed.d.checkpoint(); l.color = c; ed.modified(); ed.redraw(); }
+    };
+    tb.appendChild(tr);
+  }
+}
+
+// ---------------- command line ----------------
+function startCommand(def: CmdDef) {
+  if (ed.busy) { ed.escape(); setTimeout(() => startCommand(def), 0); return; }
+  lastCmd = ['UNDO', 'REDO', 'ZOOMEXTENTS'].includes(def.name) ? lastCmd : def;
+  runCommand(ed, def);
+  ed.onChange();
+  canvas.focus();
+}
+
+function submitCmdLine() {
+  const t = cmdInput.value;
+  cmdInput.value = '';
+  if (ed.busy) {
+    if (t.trim()) ed.log(`${$('#prompt').textContent} ${t}`);
+    ed.feedText(t);
+    return;
+  }
+  const s = t.trim();
+  if (!s) { if (lastCmd) startCommand(lastCmd); return; }
+  const def = findCommand(s);
+  if (!def) { ed.log(`알 수 없는 명령 "${s}". HELP 를 입력하면 명령 목록을 볼 수 있습니다.`); return; }
+  startCommand(def);
+}
+
+registerCommand({
+  name: 'HELP', ko: '명령 목록', aliases: ['?'], fn: async () => {
+    ed.log(COMMANDS.map(c => `${c.name}${c.aliases.length ? '(' + c.aliases.join(',') + ')' : ''}=${c.ko}`).join('  '));
+  },
+});
+
+cmdInput.addEventListener('keydown', ev => {
+  if (ev.key === 'Enter') { ev.preventDefault(); submitCmdLine(); }
+  else if (ev.key === ' ' && !(ed.busy && /^(문자 입력|도면층 이름|블록 이름|새 도면층)/.test($('#prompt').textContent || ''))) { ev.preventDefault(); submitCmdLine(); }
+  else if (ev.key === 'Escape') { cmdInput.value = ''; ed.escape(); }
+  ev.stopPropagation();
+});
+
+// keyboard anywhere -> command line (AutoCAD style)
+window.addEventListener('keydown', ev => {
+  if ((ev.target as HTMLElement).tagName === 'INPUT' && ev.target !== cmdInput) return;
+  const mod = ev.ctrlKey || ev.metaKey;
+  if (mod) {
+    const k = ev.key.toLowerCase();
+    const map: Record<string, string> = { z: 'UNDO', y: 'REDO', s: ev.shiftKey ? 'SAVEAS' : 'QSAVE', o: 'OPEN', n: 'NEW' };
+    if (map[k]) { ev.preventDefault(); startCommand(findCommand(map[k])!); }
+    else if (k === 'a') { ev.preventDefault(); for (const e of ed.d.ents) if (ed.d.isEditable(e)) ed.ov.selection.add(e.id); ed.onChange(); ed.redraw(); }
+    return;
+  }
+  switch (ev.key) {
+    case 'F3': ev.preventDefault(); toggle('osnap'); return;
+    case 'F7': ev.preventDefault(); toggle('grid'); return;
+    case 'F8': ev.preventDefault(); toggle('ortho'); return;
+    case 'F9': ev.preventDefault(); toggle('gridSnap'); return;
+    case 'Escape': cmdInput.value = ''; ed.escape(); return;
+    case 'Delete': if (!ed.busy && ed.ov.selection.size) startCommand(findCommand('ERASE')!); return;
+    case 'Enter': case ' ': ev.preventDefault(); submitCmdLine(); return;
+  }
+  if (ev.key.length === 1 && ev.target !== cmdInput) { cmdInput.focus(); }
+});
+
+// ---------------- status toggles ----------------
+function toggle(name: string) {
+  if (name === 'grid') ed.view.grid = !ed.view.grid;
+  else (ed.settings as unknown as Record<string, boolean>)[name] = !(ed.settings as unknown as Record<string, boolean>)[name];
+  ed.log(`<${{ grid: '그리드', ortho: '직교', osnap: '객체스냅', gridSnap: '스냅' }[name]} ${isOn(name) ? '켜기' : '끄기'}>`);
+  persist();
+  syncToggles();
+  ed.redraw();
+}
+const isOn = (name: string) => name === 'grid' ? ed.view.grid : (ed.settings as unknown as Record<string, boolean>)[name];
+function syncToggles() {
+  document.querySelectorAll<HTMLButtonElement>('[data-toggle]').forEach(b => b.classList.toggle('on', isOn(b.dataset.toggle!)));
+}
+document.querySelectorAll<HTMLButtonElement>('[data-toggle]').forEach(b => { b.onclick = () => { toggle(b.dataset.toggle!); canvas.focus(); }; });
+
+// ---------------- mouse ----------------
+let panning: { x: number; y: number } | null = null;
+let lastMiddle = 0;
+const rect = () => canvas.getBoundingClientRect();
+canvas.addEventListener('mousedown', ev => {
+  const r = rect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+  if (ev.button === 1) {
+    ev.preventDefault();
+    const now = Date.now();
+    if (now - lastMiddle < 350) { ed.view.zoomExtents(ed.d); ed.redraw(); }
+    lastMiddle = now;
+    panning = { x, y };
+    return;
+  }
+  if (ev.button === 0) ed.click(x, y, ev.shiftKey);
+  if (ev.button === 2) {
+    // right click = Enter (AutoCAD default)
+    if (ed.busy) ed.feedText(''); else if (lastCmd && !ed.ov.selection.size) startCommand(lastCmd); else submitCmdLine();
+  }
+  canvas.focus();
+});
+window.addEventListener('mouseup', ev => { if (ev.button === 1) panning = null; });
+canvas.addEventListener('mousemove', ev => {
+  const r = rect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+  if (panning) { ed.view.ox += x - panning.x; ed.view.oy += y - panning.y; panning = { x, y }; }
+  ed.mouseMove(x, y);
+});
+canvas.addEventListener('mouseleave', () => { ed.ov.cursor = null; ed.ov.snap = null; ed.redraw(); });
+canvas.addEventListener('wheel', ev => {
+  ev.preventDefault();
+  const r = rect();
+  const f = ev.ctrlKey ? Math.exp(-ev.deltaY * 0.01) : Math.exp(-Math.sign(ev.deltaY) * Math.min(Math.abs(ev.deltaY), 100) * 0.0025);
+  if (!ev.ctrlKey && Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) { ed.view.ox -= ev.deltaX; ed.view.oy -= ev.deltaY; }
+  else ed.view.zoomAt(ev.clientX - r.left, ev.clientY - r.top, f);
+  ed.mouseMove(ev.clientX - r.left, ev.clientY - r.top);
+}, { passive: false });
+canvas.addEventListener('contextmenu', ev => ev.preventDefault());
+
+// drag & drop open
+window.addEventListener('dragover', ev => ev.preventDefault());
+window.addEventListener('drop', async ev => {
+  ev.preventDefault();
+  const f = ev.dataTransfer?.files?.[0];
+  if (!f || !/\.(dwg|dxf)$/i.test(f.name)) return;
+  if (!(await confirmDiscard())) return;
+  await openDrawing({ name: f.name, path: null, bytes: new Uint8Array(await f.arrayBuffer()) });
+});
+
+// ---------------- layout ----------------
+function resize() { ed.view.resize(); ed.redraw(); }
+window.addEventListener('resize', resize);
+
+// file buttons
+const fileBtns: [string, string][] = [['NEW', '새로 만들기'], ['OPEN', '열기'], ['QSAVE', '저장'], ['SAVEAS', '다른 이름으로'], ['OPTIONS', '옵션']];
+for (const [c, label] of fileBtns) {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.onclick = () => startCommand(findCommand(c)!);
+  $('#filebtns').appendChild(b);
+}
+
+window.addEventListener('beforeunload', ev => { if (ed.dirty && !isTauri) { ev.preventDefault(); } });
+
+// ---------------- update check ----------------
+async function autoUpdate() {
+  try {
+    const u = await checkForUpdate();
+    if (!u) return;
+    ed.log(`새 버전 v${u.version} 이 있습니다.`);
+    const r = await dialog('업데이트', `새 버전 EZCAD v${u.version} 이 나왔습니다. (현재 v${VERSION})\n${u.notes}\n\n지금 설치하고 다시 시작할까요?`, ['지금 업데이트', '나중에']);
+    if (r.btn !== 0) return;
+    if (ed.dirty && !(await save(false))) return;
+    ed.log('업데이트 다운로드 중...');
+    await u.install(p => { $('#verstatus').textContent = `업데이트 다운로드 ${p}%`; });
+  } catch (e) {
+    console.warn('update check failed', e);
+  }
+}
+
+// ---------------- start ----------------
+$('#ver').textContent = `v${VERSION}`;
+$('#verstatus').textContent = `EZCAD v${VERSION}${isTauri ? '' : ' (웹 미리보기)'}`;
+buildRibbon();
+syncToggles();
+resize();
+ed.view.zoomBox({ x1: 0, y1: 0, x2: 420, y2: 297 });
+ed.onPrompt('명령:');
+ed.onChange();
+ed.redraw();
+ed.log(`EZCAD v${VERSION} 시작. 명령을 입력하거나 위 아이콘을 누르세요. (예: L 선, C 원, TR 자르기, HELP 명령 목록)`);
+canvas.focus();
+if (isTauri) {
+  setTimeout(autoUpdate, 1500);
+  openPendingFiles();
+}
+
+async function openPendingFiles() {
+  const { invoke } = await import('@tauri-apps/api/core');
+  const { listen } = await import('@tauri-apps/api/event');
+  const openPaths = async (paths: string[]) => {
+    const p = paths[0];
+    if (!p || !(await confirmDiscard())) return;
+    await openDrawing({ name: p.split(/[\\/]/).pop() || p, path: p, bytes: await readPath(p) });
+  };
+  await listen<string[]>('open-files', ev => { invoke<string[]>('take_pending_files'); openPaths(ev.payload); });
+  const pending = await invoke<string[]>('take_pending_files');
+  if (pending.length) await openPaths(pending);
+}
+
+// expose for debugging/tests
+(window as unknown as Record<string, unknown>).ezcad = { ed, openDrawing, exportDxf };

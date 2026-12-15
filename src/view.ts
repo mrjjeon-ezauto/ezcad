@@ -1,0 +1,311 @@
+// Canvas viewport: world <-> screen mapping and rendering.
+import type { Drawing, Entity, Pt } from './model';
+import { aciToCss } from './aci';
+import {
+  arcPoints, ellipsePoints, polySegs, insertMatrix, apply, matMul, IDENT, type Mat, matScaleFactor, matAngle,
+  matDet, dimGeometry, entBox, emptyBox, boxAdd, boxValid, type Box, TAU, textWidth,
+} from './geom';
+
+export interface Overlay {
+  /** Temporary geometry drawn during a command (rubber band). */
+  preview: Entity[];
+  selection: Set<number>;
+  hover: number | null;
+  snap: { p: Pt; kind: string } | null;
+  window: { a: Pt; b: Pt } | null;
+  cursor: Pt | null;
+  ortho: boolean;
+  /** Pick box only (no crosshair) while selecting. */
+  picking: boolean;
+}
+
+export class View {
+  scale = 4; // pixels per drawing unit
+  ox = 0; // screen x of world origin
+  oy = 0;
+  grid = true;
+  gridSpacing = 10;
+  bg = '#212830';
+  private ctx: CanvasRenderingContext2D;
+  dpr = 1;
+
+  constructor(public canvas: HTMLCanvasElement) {
+    this.ctx = canvas.getContext('2d')!;
+  }
+
+  get w() { return this.canvas.clientWidth; }
+  get h() { return this.canvas.clientHeight; }
+
+  resize() {
+    this.dpr = window.devicePixelRatio || 1;
+    this.canvas.width = Math.round(this.w * this.dpr);
+    this.canvas.height = Math.round(this.h * this.dpr);
+  }
+
+  toScreen(p: Pt): Pt { return { x: this.ox + p.x * this.scale, y: this.oy - p.y * this.scale }; }
+  toWorld(sx: number, sy: number): Pt { return { x: (sx - this.ox) / this.scale, y: (this.oy - sy) / this.scale }; }
+
+  zoomAt(sx: number, sy: number, f: number) {
+    const w = this.toWorld(sx, sy);
+    this.scale = Math.min(1e7, Math.max(1e-7, this.scale * f));
+    this.ox = sx - w.x * this.scale;
+    this.oy = sy + w.y * this.scale;
+  }
+
+  zoomBox(b: Box, margin = 0.08) {
+    if (!boxValid(b)) return;
+    const bw = Math.max(b.x2 - b.x1, 1e-6), bh = Math.max(b.y2 - b.y1, 1e-6);
+    this.scale = Math.min(this.w / bw, this.h / bh) * (1 - 2 * margin);
+    const cx = (b.x1 + b.x2) / 2, cy = (b.y1 + b.y2) / 2;
+    this.ox = this.w / 2 - cx * this.scale;
+    this.oy = this.h / 2 + cy * this.scale;
+  }
+
+  zoomExtents(d: Drawing) {
+    const b = emptyBox();
+    for (const e of d.ents) {
+      if (!d.isVisible(e)) continue;
+      const eb = entBox(d, e);
+      if (boxValid(eb)) { boxAdd(b, { x: eb.x1, y: eb.y1 }); boxAdd(b, { x: eb.x2, y: eb.y2 }); }
+    }
+    if (!boxValid(b)) { this.zoomBox({ x1: 0, y1: 0, x2: 420, y2: 297 }); return; }
+    this.zoomBox(b);
+  }
+
+  /** World size of n screen pixels. */
+  px(n: number) { return n / this.scale; }
+
+  render(d: Drawing, ov: Overlay) {
+    const c = this.ctx;
+    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    c.fillStyle = this.bg;
+    c.fillRect(0, 0, this.w, this.h);
+    if (this.grid) this.drawGrid();
+    this.drawAxes();
+
+    for (const e of d.ents) {
+      if (!d.isVisible(e)) continue;
+      const sel = ov.selection.has(e.id), hov = ov.hover === e.id;
+      this.drawEnt(d, e, IDENT, 7, sel ? 'sel' : hov ? 'hover' : null);
+    }
+    for (const e of ov.preview) this.drawEnt(d, e, IDENT, 7, 'preview');
+    if (ov.selection.size) this.drawGrips(d, ov.selection);
+
+    if (ov.window) {
+      const a = this.toScreen(ov.window.a), b = this.toScreen(ov.window.b);
+      const crossing = b.x < a.x;
+      c.save();
+      c.fillStyle = crossing ? 'rgba(60,200,90,0.15)' : 'rgba(60,120,255,0.15)';
+      c.strokeStyle = crossing ? '#5cdc7a' : '#6ea0ff';
+      c.setLineDash(crossing ? [6, 4] : []);
+      c.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+      c.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+      c.restore();
+    }
+    if (ov.snap) this.drawSnap(ov.snap);
+    if (ov.cursor) this.drawCursor(ov.cursor, ov.picking);
+  }
+
+  private drawGrid() {
+    const c = this.ctx;
+    let sp = this.gridSpacing;
+    while (sp * this.scale < 12) sp *= 5;
+    while (sp * this.scale > 120) sp /= 5;
+    const w0 = this.toWorld(0, this.h), w1 = this.toWorld(this.w, 0);
+    c.lineWidth = 1;
+    const major = sp * 5;
+    for (const [step, col] of [[sp, '#2a323c'], [major, '#333d49']] as [number, string][]) {
+      c.strokeStyle = col;
+      c.beginPath();
+      for (let x = Math.floor(w0.x / step) * step; x <= w1.x; x += step) {
+        const s = Math.round(this.toScreen({ x, y: 0 }).x) + 0.5;
+        c.moveTo(s, 0); c.lineTo(s, this.h);
+      }
+      for (let y = Math.floor(w0.y / step) * step; y <= w1.y; y += step) {
+        const s = Math.round(this.toScreen({ x: 0, y }).y) + 0.5;
+        c.moveTo(0, s); c.lineTo(this.w, s);
+      }
+      c.stroke();
+    }
+  }
+
+  private drawAxes() {
+    // UCS icon at lower-left
+    const c = this.ctx, x = 24, y = this.h - 24;
+    c.save();
+    c.lineWidth = 2;
+    c.strokeStyle = '#e05050'; c.beginPath(); c.moveTo(x, y); c.lineTo(x + 36, y); c.stroke();
+    c.strokeStyle = '#50c050'; c.beginPath(); c.moveTo(x, y); c.lineTo(x, y - 36); c.stroke();
+    c.fillStyle = '#9aa5b1'; c.font = '11px sans-serif';
+    c.fillText('X', x + 40, y + 4); c.fillText('Y', x - 3, y - 40);
+    c.restore();
+  }
+
+  private style(color: string, mode: string | null) {
+    const c = this.ctx;
+    c.setLineDash([]);
+    c.lineWidth = 1;
+    if (mode === 'sel') { c.strokeStyle = '#4da3ff'; c.fillStyle = '#4da3ff'; c.setLineDash([6, 3]); c.lineWidth = 1.5; }
+    else if (mode === 'hover') { c.strokeStyle = color; c.fillStyle = color; c.lineWidth = 2.5; }
+    else if (mode === 'preview') { c.strokeStyle = '#ffd24d'; c.fillStyle = '#ffd24d'; c.setLineDash([4, 3]); }
+    else { c.strokeStyle = color; c.fillStyle = color; }
+  }
+
+  private path(pts: Pt[], m: Mat, close = false) {
+    const c = this.ctx;
+    c.beginPath();
+    pts.forEach((p, i) => {
+      const s = this.toScreen(apply(m, p));
+      if (i) c.lineTo(s.x, s.y); else c.moveTo(s.x, s.y);
+    });
+    if (close) c.closePath();
+  }
+
+  drawEnt(d: Drawing, e: Entity, m: Mat, parentColor: number, mode: string | null, depth = 0) {
+    const c = this.ctx;
+    const aci = d.colorOf(e, parentColor);
+    this.style(aciToCss(aci), mode);
+    switch (e.type) {
+      case 'line': this.path([e.p1, e.p2], m); c.stroke(); break;
+      case 'circle': this.path(arcPoints(e.c, e.r, 0, TAU, this.circleSegs(e.r * matScaleFactor(m))), m, true); c.stroke(); break;
+      case 'arc': this.path(arcPoints(e.c, e.r, e.a1, e.a2), m); c.stroke(); break;
+      case 'poly': {
+        const pts: Pt[] = [];
+        for (const s of polySegs(e.pts, e.bulges, e.closed)) {
+          let p = s.kind === 'l' ? [s.p1, s.p2] : arcPoints(s.c, s.r, s.a1, s.a2);
+          if (s.kind === 'a' && Math.hypot(p[0].x - s.p1.x, p[0].y - s.p1.y) > Math.hypot(p[0].x - s.p2.x, p[0].y - s.p2.y)) p = p.reverse();
+          pts.push(...(pts.length ? p.slice(1) : p));
+        }
+        if (pts.length) { this.path(pts, m); c.stroke(); }
+        break;
+      }
+      case 'ellipse': this.path(ellipsePoints(e.c, e.major, e.ratio, e.t1, e.t2), m); c.stroke(); break;
+      case 'point': {
+        const s = this.toScreen(apply(m, e.p));
+        c.fillRect(s.x - 1.5, s.y - 1.5, 3, 3);
+        break;
+      }
+      case 'text': this.drawText(e.p, e.h, e.rot, e.text, e.align, m); break;
+      case 'insert': {
+        const b = d.blocks.get(e.name);
+        if (!b || depth > 8) break;
+        const mm = matMul(m, insertMatrix(e, b.base));
+        for (const be of b.ents) this.drawEnt(d, be, mm, aci, mode, depth + 1);
+        break;
+      }
+      case 'dim': {
+        const g = dimGeometry(e);
+        for (const l of g.lines) { this.path(l, m); c.stroke(); }
+        for (const a of g.arrows) { this.path(a, m, true); c.fill(); }
+        this.drawText(g.textPos, e.h, g.rot, g.text, 1, m);
+        break;
+      }
+      case 'fill': {
+        c.beginPath();
+        for (const loop of e.loops) {
+          loop.forEach((p, i) => { const s = this.toScreen(apply(m, p)); if (i) c.lineTo(s.x, s.y); else c.moveTo(s.x, s.y); });
+          c.closePath();
+        }
+        if (mode) c.stroke(); else { c.globalAlpha = 0.85; c.fill('evenodd'); c.globalAlpha = 1; }
+        break;
+      }
+    }
+  }
+
+  private circleSegs(rWorld: number) {
+    return Math.min(256, Math.max(24, Math.ceil(rWorld * this.scale / 3)));
+  }
+
+  private drawText(p: Pt, h: number, rot: number, text: string, align: 0 | 1 | 2, m: Mat) {
+    const c = this.ctx;
+    const sp = this.toScreen(apply(m, p));
+    const hs = h * matScaleFactor(m) * this.scale;
+    if (hs < 1.5) {
+      // too small: draw a bar
+      const w = textWidth(text, h) * matScaleFactor(m) * this.scale;
+      c.save(); c.translate(sp.x, sp.y); c.rotate(-(rot + matAngle(m)));
+      c.globalAlpha = 0.5; c.fillRect(align === 1 ? -w / 2 : align === 2 ? -w : 0, -hs, Math.max(w, 1), Math.max(hs, 1)); c.restore();
+      return;
+    }
+    c.save();
+    c.translate(sp.x, sp.y);
+    c.rotate(-(rot + matAngle(m)));
+    if (matDet(m) < 0) c.scale(1, -1);
+    c.font = `${hs * 1.3}px "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif`;
+    c.textAlign = align === 1 ? 'center' : align === 2 ? 'right' : 'left';
+    c.textBaseline = 'alphabetic';
+    c.fillText(text, 0, 0);
+    c.restore();
+  }
+
+  private drawGrips(d: Drawing, sel: Set<number>) {
+    const c = this.ctx;
+    c.setLineDash([]);
+    c.fillStyle = '#3c78ff';
+    c.strokeStyle = '#ffffff';
+    let n = 0;
+    for (const e of d.ents) {
+      if (!sel.has(e.id)) continue;
+      if (++n > 300) break;
+      for (const g of gripPoints(e)) {
+        const s = this.toScreen(g);
+        c.fillRect(s.x - 4, s.y - 4, 8, 8);
+        c.strokeRect(s.x - 4, s.y - 4, 8, 8);
+      }
+    }
+  }
+
+  private drawSnap(sn: { p: Pt; kind: string }) {
+    const c = this.ctx, s = this.toScreen(sn.p), r = 7;
+    c.save();
+    c.strokeStyle = '#2dff6a'; c.lineWidth = 2; c.setLineDash([]);
+    c.beginPath();
+    switch (sn.kind) {
+      case 'end': c.rect(s.x - r, s.y - r, 2 * r, 2 * r); break;
+      case 'mid': c.moveTo(s.x, s.y - r); c.lineTo(s.x + r, s.y + r); c.lineTo(s.x - r, s.y + r); c.closePath(); break;
+      case 'cen': c.arc(s.x, s.y, r, 0, TAU); break;
+      case 'quad': c.moveTo(s.x, s.y - r); c.lineTo(s.x + r, s.y); c.lineTo(s.x, s.y + r); c.lineTo(s.x - r, s.y); c.closePath(); break;
+      case 'int': c.moveTo(s.x - r, s.y - r); c.lineTo(s.x + r, s.y + r); c.moveTo(s.x + r, s.y - r); c.lineTo(s.x - r, s.y + r); break;
+      case 'per': c.moveTo(s.x - r, s.y + r); c.lineTo(s.x + r, s.y + r); c.moveTo(s.x - r, s.y + r); c.lineTo(s.x - r, s.y - r); c.moveTo(s.x - r, s.y); c.lineTo(s.x, s.y); c.lineTo(s.x, s.y + r); break;
+      case 'nea': c.moveTo(s.x - r, s.y - r); c.lineTo(s.x + r, s.y - r); c.lineTo(s.x - r, s.y + r); c.lineTo(s.x + r, s.y + r); c.closePath(); break;
+      case 'ins': c.rect(s.x - r, s.y - r, r, r); c.rect(s.x, s.y, r, r); break;
+      default: c.rect(s.x - r, s.y - r, 2 * r, 2 * r);
+    }
+    c.stroke();
+    c.font = '11px sans-serif'; c.fillStyle = '#2dff6a';
+    const label: Record<string, string> = { end: '끝점', mid: '중간점', cen: '중심', quad: '사분점', int: '교차점', per: '수직', nea: '근처점', ins: '삽입점' };
+    c.fillText(label[sn.kind] ?? sn.kind, s.x + 10, s.y + 18);
+    c.restore();
+  }
+
+  private drawCursor(p: Pt, picking: boolean) {
+    const c = this.ctx, s = this.toScreen(p);
+    c.save();
+    c.strokeStyle = '#ffffff'; c.lineWidth = 1; c.setLineDash([]);
+    c.beginPath();
+    if (!picking) {
+      const L = 40;
+      c.moveTo(s.x - L, s.y + 0.5); c.lineTo(s.x + L, s.y + 0.5);
+      c.moveTo(s.x + 0.5, s.y - L); c.lineTo(s.x + 0.5, s.y + L);
+    }
+    c.rect(s.x - 4.5, s.y - 4.5, 9, 9);
+    c.stroke();
+    c.restore();
+  }
+}
+
+export function gripPoints(e: Entity): Pt[] {
+  switch (e.type) {
+    case 'line': return [e.p1, e.p2, { x: (e.p1.x + e.p2.x) / 2, y: (e.p1.y + e.p2.y) / 2 }];
+    case 'circle': return [e.c, { x: e.c.x + e.r, y: e.c.y }, { x: e.c.x, y: e.c.y + e.r }, { x: e.c.x - e.r, y: e.c.y }, { x: e.c.x, y: e.c.y - e.r }];
+    case 'arc': {
+      const am = e.a1 + (((e.a2 - e.a1) % TAU) + TAU) % TAU / 2;
+      return [e.c, { x: e.c.x + e.r * Math.cos(e.a1), y: e.c.y + e.r * Math.sin(e.a1) }, { x: e.c.x + e.r * Math.cos(e.a2), y: e.c.y + e.r * Math.sin(e.a2) }, { x: e.c.x + e.r * Math.cos(am), y: e.c.y + e.r * Math.sin(am) }];
+    }
+    case 'poly': return e.pts;
+    case 'text': case 'insert': case 'point': return [e.p];
+    case 'ellipse': return [e.c];
+    case 'dim': return [e.p1, e.p2, e.dp];
+    case 'fill': return e.loops.flat().slice(0, 50);
+  }
+}
