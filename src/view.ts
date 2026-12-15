@@ -1,4 +1,5 @@
 // Canvas viewport: world <-> screen mapping and rendering.
+import { SNAP_LABELS } from './snap';
 import { ltPattern, fontCss, type TextStyle } from './styles';
 import { insertAttrTexts } from './electrical';
 import type { Drawing, Entity, Pt } from './model';
@@ -21,6 +22,11 @@ export interface Overlay {
   picking: boolean;
   /** Layout viewport being panned/zoomed (double-click inside a viewport). */
   activeVp?: number | null;
+  /** Polar / object-snap tracking guide lines and their tooltip. */
+  guides?: { a: Pt; b: Pt }[];
+  tip?: string | null;
+  /** Points acquired for object snap tracking. */
+  tracked?: Pt[];
 }
 
 export class View {
@@ -110,6 +116,7 @@ export class View {
       c.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
       c.restore();
     }
+    if (ov.tracked?.length || ov.guides?.length) this.drawGuides(ov);
     if (ov.snap) this.drawSnap(ov.snap);
     if (ov.cursor) this.drawCursor(ov.cursor, ov.picking);
   }
@@ -316,6 +323,33 @@ export class View {
     }
   }
 
+  private drawGuides(ov: Overlay) {
+    const c = this.ctx;
+    c.save();
+    c.strokeStyle = '#2dff6a'; c.lineWidth = 1;
+    for (const t of ov.tracked ?? []) {
+      const s = this.toScreen(t);
+      c.beginPath(); c.moveTo(s.x - 5, s.y); c.lineTo(s.x + 5, s.y); c.moveTo(s.x, s.y - 5); c.lineTo(s.x, s.y + 5); c.stroke();
+    }
+    c.setLineDash([4, 4]);
+    let last: { x: number; y: number } | null = null;
+    for (const g of ov.guides ?? []) {
+      const a = this.toScreen(g.a), b = this.toScreen(g.b);
+      const dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy) || 1;
+      const ext = Math.max(this.w, this.h) * 2;
+      c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x + (dx / l) * ext, b.y + (dy / l) * ext); c.stroke();
+      last = b;
+    }
+    if (ov.tip && last) {
+      c.setLineDash([]);
+      c.font = '12px sans-serif';
+      const w = c.measureText(ov.tip).width + 10;
+      c.fillStyle = 'rgba(20,24,28,0.9)'; c.fillRect(last.x + 14, last.y + 14, w, 18);
+      c.fillStyle = '#d7f7df'; c.fillText(ov.tip, last.x + 19, last.y + 27);
+    }
+    c.restore();
+  }
+
   private drawSnap(sn: { p: Pt; kind: string }) {
     const c = this.ctx, s = this.toScreen(sn.p), r = 7;
     c.save();
@@ -328,13 +362,14 @@ export class View {
       case 'quad': c.moveTo(s.x, s.y - r); c.lineTo(s.x + r, s.y); c.lineTo(s.x, s.y + r); c.lineTo(s.x - r, s.y); c.closePath(); break;
       case 'int': c.moveTo(s.x - r, s.y - r); c.lineTo(s.x + r, s.y + r); c.moveTo(s.x + r, s.y - r); c.lineTo(s.x - r, s.y + r); break;
       case 'per': c.moveTo(s.x - r, s.y + r); c.lineTo(s.x + r, s.y + r); c.moveTo(s.x - r, s.y + r); c.lineTo(s.x - r, s.y - r); c.moveTo(s.x - r, s.y); c.lineTo(s.x, s.y); c.lineTo(s.x, s.y + r); break;
+      case 'tan': c.arc(s.x, s.y, r * 0.8, 0, TAU); c.moveTo(s.x - r, s.y - r); c.lineTo(s.x + r, s.y - r); break;
       case 'nea': c.moveTo(s.x - r, s.y - r); c.lineTo(s.x + r, s.y - r); c.lineTo(s.x - r, s.y + r); c.lineTo(s.x + r, s.y + r); c.closePath(); break;
       case 'ins': c.rect(s.x - r, s.y - r, r, r); c.rect(s.x, s.y, r, r); break;
       default: c.rect(s.x - r, s.y - r, 2 * r, 2 * r);
     }
     c.stroke();
     c.font = '11px sans-serif'; c.fillStyle = '#2dff6a';
-    const label: Record<string, string> = { end: '끝점', mid: '중간점', cen: '중심', quad: '사분점', int: '교차점', per: '수직', nea: '근처점', ins: '삽입점' };
+    const label: Record<string, string> = SNAP_LABELS;
     c.fillText(label[sn.kind] ?? sn.kind, s.x + 10, s.y + 18);
     c.restore();
   }

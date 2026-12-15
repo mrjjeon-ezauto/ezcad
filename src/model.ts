@@ -104,6 +104,8 @@ export class Drawing {
   currentColor: Aci = BYLAYER;
   textHeight = 2.5;
   dimHeight = 2.5;
+  /** $INSUNITS: 4 = mm (default), 5 = cm, 6 = m, 1 = inch. */
+  insunits = 4;
   /** Global linetype scale (LTSCALE). */
   ltscale = 1;
   /** Linetype for new objects: BYLAYER, BYBLOCK or a name. */

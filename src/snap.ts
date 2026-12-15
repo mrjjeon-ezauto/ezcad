@@ -6,8 +6,9 @@ import {
   segDist, dimGeometry,
 } from './geom';
 
-export type SnapKind = 'end' | 'mid' | 'cen' | 'quad' | 'int' | 'per' | 'nea' | 'ins';
-export const ALL_SNAPS: SnapKind[] = ['end', 'mid', 'cen', 'quad', 'int', 'per', 'nea', 'ins'];
+export type SnapKind = 'end' | 'mid' | 'cen' | 'quad' | 'int' | 'per' | 'tan' | 'nea' | 'ins';
+export const ALL_SNAPS: SnapKind[] = ['end', 'mid', 'cen', 'quad', 'int', 'per', 'tan', 'nea', 'ins'];
+export const SNAP_LABELS: Record<SnapKind, string> = { end: '끝점', mid: '중간점', cen: '중심', quad: '사분점', int: '교차점', per: '수직', tan: '접점', nea: '근처점', ins: '삽입점' };
 
 export interface SnapHit { p: Pt; kind: SnapKind }
 
@@ -94,6 +95,19 @@ function perpOn(d: Drawing, e: Entity, from: Pt): Pt[] {
   return out;
 }
 
+/** Tangent points on circles/arcs as seen from `from`. */
+function tanOn(d: Drawing, e: Entity, from: Pt): Pt[] {
+  const out: Pt[] = [];
+  for (const q of entPrims(d, e)) {
+    if (q.kind !== 'c') continue;
+    const dd = dist(from, q.c);
+    if (dd <= q.r + 1e-9) continue;
+    const base = angleOf(q.c, from), al = Math.acos(q.r / dd);
+    for (const a of [base + al, base - al]) if (q.full || angleOnArc(a, q.a1, q.a2)) out.push(polar(q.c, q.r, a));
+  }
+  return out;
+}
+
 export function findSnap(d: Drawing, cursor: Pt, tol: number, modes: Set<SnapKind>, from: Pt | null, exclude?: Set<number>): SnapHit | null {
   // candidate entities near cursor
   const near: Entity[] = [];
@@ -123,6 +137,7 @@ export function findSnap(d: Drawing, cursor: Pt, tol: number, modes: Set<SnapKin
         for (const p of entIntersections(d, close[i], close[j])) consider({ p, kind: 'int' });
   }
   if (modes.has('per') && from) for (const e of near) for (const p of perpOn(d, e, from)) consider({ p, kind: 'per' }, tol * 0.3);
+  if (modes.has('tan') && from) for (const e of near) for (const p of tanOn(d, e, from)) consider({ p, kind: 'tan' }, tol * 0.3);
   if (!best && modes.has('nea')) {
     for (const e of near) {
       const p = nearestOn(d, e, cursor);

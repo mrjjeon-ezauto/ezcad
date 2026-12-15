@@ -1,3 +1,5 @@
+import { ALL_SNAPS, SNAP_LABELS, type SnapKind } from './snap';
+import { modal } from './dialogs';
 import { registerXrefCommands, loadAllXrefs } from './xref';
 import { registerLayoutCommands, renderLayoutTabs, switchSpace, viewportAt, zoomViewport } from './layouts';
 import { registerStyleCommands, ltOptions } from './stylecmds';
@@ -8,7 +10,6 @@ import { renderAppBar, renderTabs as renderRibbonTabs, renderRibbon, highlight, 
 import { aciToCss, ACI_NAMES } from './aci';
 import { BYLAYER, Drawing, type ViewportEnt } from './model';
 import { importBytes, exportDxf } from './io';
-import { fmtNum } from './geom';
 import { plotPdf, extents, type PlotOptions } from './plot';
 import { importPdfPage, pdfPageCount } from './pdfimport';
 import { plotDialog, shortcutDialog } from './dialogs';
@@ -35,6 +36,8 @@ const history = $('#history');
 let lastCmd: CmdDef | null = null;
 
 // ---------------- settings ----------------
+/** Linear display precision (UNITS). */
+let luprec = 4;
 const settingsKey = 'ezcad.settings';
 const saved = JSON.parse(localStorage.getItem(settingsKey) || '{}');
 const appSettings = {
@@ -45,8 +48,14 @@ ed.settings.ortho = !!saved.ortho;
 ed.settings.osnap = saved.osnap ?? true;
 ed.settings.gridSnap = !!saved.gridSnap;
 ed.view.grid = saved.grid ?? true;
+ed.settings.polar = saved.polar ?? true;
+ed.settings.otrack = saved.otrack ?? true;
+if (saved.polarInc > 0) ed.settings.polarInc = saved.polarInc;
+if (Array.isArray(saved.snapModes)) ed.settings.snapModes = new Set(saved.snapModes);
+if (saved.luprec >= 0) luprec = saved.luprec;
 const persist = () => localStorage.setItem(settingsKey, JSON.stringify({
   ...appSettings, ortho: ed.settings.ortho, osnap: ed.settings.osnap, gridSnap: ed.settings.gridSnap, grid: ed.view.grid,
+  polar: ed.settings.polar, otrack: ed.settings.otrack, polarInc: ed.settings.polarInc, snapModes: [...ed.settings.snapModes], luprec,
 }));
 
 // ---------------- dialogs ----------------
@@ -84,7 +93,7 @@ ed.onLog = s => {
   history.scrollTop = history.scrollHeight;
 };
 ed.onPrompt = s => { $('#prompt').textContent = s; };
-ed.onCursor = p => { $('#coords').textContent = `${fmtNum(p.x, 4)}, ${fmtNum(p.y, 4)}`; };
+ed.onCursor = p => { $('#coords').textContent = `${p.x.toFixed(luprec)}, ${p.y.toFixed(luprec)}`; };
 ed.onChange = () => {
   updateTitle();
   const n = ed.ov.selection.size;
@@ -576,6 +585,8 @@ window.addEventListener('keydown', ev => {
     case 'F7': ev.preventDefault(); toggle('grid'); return;
     case 'F8': ev.preventDefault(); toggle('ortho'); return;
     case 'F9': ev.preventDefault(); toggle('gridSnap'); return;
+    case 'F10': ev.preventDefault(); toggle('polar'); return;
+    case 'F11': ev.preventDefault(); toggle('otrack'); return;
     case 'Escape': cmdInput.value = ''; ed.escape(); return;
     case 'Enter': case ' ': ev.preventDefault(); submitCmdLine(); return;
   }
@@ -585,8 +596,10 @@ window.addEventListener('keydown', ev => {
 // ---------------- status toggles ----------------
 function toggle(name: string) {
   if (name === 'grid') ed.view.grid = !ed.view.grid;
+  else if (name === 'ortho' && !ed.settings.ortho) { ed.settings.ortho = true; ed.settings.polar = false; }
+  else if (name === 'polar' && !ed.settings.polar) { ed.settings.polar = true; ed.settings.ortho = false; }
   else (ed.settings as unknown as Record<string, boolean>)[name] = !(ed.settings as unknown as Record<string, boolean>)[name];
-  ed.log(`<${{ grid: '그리드', ortho: '직교', osnap: '객체스냅', gridSnap: '스냅' }[name]} ${isOn(name) ? '켜기' : '끄기'}>`);
+  ed.log(`<${({ grid: '그리드', ortho: '직교', osnap: '객체스냅', gridSnap: '스냅', polar: '극좌표 추적', otrack: '객체 스냅 추적' } as Record<string, string>)[name]} ${isOn(name) ? '켜기' : '끄기'}>`);
   persist();
   syncToggles();
   ed.redraw();
@@ -596,6 +609,56 @@ function syncToggles() {
   document.querySelectorAll<HTMLButtonElement>('[data-toggle]').forEach(b => b.classList.toggle('on', isOn(b.dataset.toggle!)));
 }
 document.querySelectorAll<HTMLButtonElement>('[data-toggle]').forEach(b => { b.onclick = () => { toggle(b.dataset.toggle!); canvas.focus(); }; });
+
+// ---------------- drafting settings (DSETTINGS / OSNAP) and UNITS ----------------
+function draftingDialog() {
+  const st = ed.settings;
+  const { box, close } = modal(`
+    <h3>제도 설정 (DSETTINGS)</h3>
+    <div class="form">
+      <label class="chk"><input name="osnap" type="checkbox" ${st.osnap ? 'checked' : ''}/> 객체 스냅 켜기 (F3)</label>
+      <div class="snapgrid">${ALL_SNAPS.map(k => `<label class="chk"><input type="checkbox" data-snap="${k}" ${st.snapModes.has(k) ? 'checked' : ''}/> ${SNAP_LABELS[k]}</label>`).join('')}</div>
+      <div class="row" style="justify-content:flex-start"><button data-a="all">모두 선택</button><button data-a="none">모두 지우기</button></div>
+      <label class="chk"><input name="polar" type="checkbox" ${st.polar ? 'checked' : ''}/> 극좌표 추적 (F10)</label>
+      <label>증분 각도<select name="inc">${[90, 45, 30, 22.5, 18, 15, 10, 5].map(a => `<option ${a === st.polarInc ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
+      <label class="chk"><input name="otrack" type="checkbox" ${st.otrack ? 'checked' : ''}/> 객체 스냅 추적 (F11): 스냅점 위에 잠시 멈추면 그 점에서 정렬선이 나옵니다</label>
+      <label class="chk"><input name="ortho" type="checkbox" ${st.ortho ? 'checked' : ''}/> 직교 (F8)</label>
+    </div>
+    <div class="row"><button class="primary" data-a="ok">확인</button><button data-a="cancel">취소</button></div>`, 460);
+  const q = (n: string) => box.querySelector(`[name=${n}]`) as HTMLInputElement;
+  box.querySelector<HTMLButtonElement>('[data-a=all]')!.onclick = () => box.querySelectorAll<HTMLInputElement>('[data-snap]').forEach(c => { c.checked = true; });
+  box.querySelector<HTMLButtonElement>('[data-a=none]')!.onclick = () => box.querySelectorAll<HTMLInputElement>('[data-snap]').forEach(c => { c.checked = false; });
+  box.querySelector<HTMLButtonElement>('[data-a=cancel]')!.onclick = close;
+  box.querySelector<HTMLButtonElement>('[data-a=ok]')!.onclick = () => {
+    st.osnap = q('osnap').checked; st.polar = q('polar').checked; st.otrack = q('otrack').checked; st.ortho = q('ortho').checked && !st.polar;
+    st.polarInc = parseFloat((box.querySelector('[name=inc]') as HTMLSelectElement).value) || 15;
+    st.snapModes = new Set([...box.querySelectorAll<HTMLInputElement>('[data-snap]')].filter(c => c.checked).map(c => c.dataset.snap as SnapKind));
+    persist(); syncToggles(); close();
+  };
+}
+registerCommand({ name: 'DSETTINGS', ko: '제도 설정', aliases: ['OS', 'OSNAP', 'DS', 'SE', 'DDOSNAP', 'POLAR'], fn: async () => draftingDialog() });
+for (const id of ['osnap', 'polar', 'otrack']) document.querySelector<HTMLElement>(`[data-toggle=${id}]`)?.addEventListener('contextmenu', ev => { ev.preventDefault(); draftingDialog(); });
+
+const UNIT_CODES: [number, string][] = [[4, '밀리미터 (mm)'], [5, '센티미터 (cm)'], [6, '미터 (m)'], [1, '인치 (inch)'], [0, '단위 없음']];
+registerCommand({
+  name: 'UNITS', ko: '단위', aliases: ['UN', 'DDUNITS'], fn: async () => {
+    const { box, close } = modal(`
+      <h3>도면 단위 (UNITS)</h3>
+      <div class="form">
+        <label>길이 정밀도 (좌표 표시)<select name="prec">${[0, 1, 2, 3, 4, 5, 6].map(n => `<option value="${n}" ${n === luprec ? 'selected' : ''}>${(0).toFixed(n)}</option>`).join('')}</select></label>
+        <label>삽입 단위 (DWG/DXF에 기록)<select name="ins">${UNIT_CODES.map(([c, l]) => `<option value="${c}" ${c === ed.d.insunits ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <p class="hint">각도는 도(°) 단위, 0° = 동쪽, 반시계 방향이 + 입니다 (AutoCAD 기본).</p>
+      </div>
+      <div class="row"><button class="primary" data-a="ok">확인</button><button data-a="cancel">취소</button></div>`, 400);
+    box.querySelector<HTMLButtonElement>('[data-a=cancel]')!.onclick = close;
+    box.querySelector<HTMLButtonElement>('[data-a=ok]')!.onclick = () => {
+      luprec = parseInt((box.querySelector('[name=prec]') as HTMLSelectElement).value);
+      const ins = parseInt((box.querySelector('[name=ins]') as HTMLSelectElement).value);
+      if (ins !== ed.d.insunits) { ed.d.checkpoint(); ed.d.insunits = ins; ed.modified(); }
+      persist(); close();
+    };
+  },
+});
 
 // ---------------- mouse ----------------
 const activeViewport = () => (ed.d.space && ed.ov.activeVp ? (ed.d.ents.find(e => e.id === ed.ov.activeVp && e.type === 'viewport') as ViewportEnt | undefined) ?? null : null);

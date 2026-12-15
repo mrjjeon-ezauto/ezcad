@@ -178,3 +178,5 @@ body.rib-hidden #ribbon { height: 0; padding: 0; border: 0; overflow: hidden; }
 #laytabs .ltab.on { background: #1b1f24; color: #f0f3f6; border-color: #e8b33a; }
 #laytabs .ltab:hover { color: #fff; }
 #laytabs .ltab.add { padding: 0 7px; }
+.snapgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 10px; padding: 4px 0 4px 18px; }
+.dlg .form .snapgrid label.chk { display: flex; }

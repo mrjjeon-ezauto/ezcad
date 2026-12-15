@@ -26,6 +26,11 @@ export interface Settings {
   osnap: boolean;
   snapModes: Set<SnapKind>;
   gridSnap: boolean;
+  /** Polar tracking (F10) and its angle increment in degrees. */
+  polar: boolean;
+  polarInc: number;
+  /** Object snap tracking (F11). */
+  otrack: boolean;
 }
 
 export class Editor {
@@ -34,8 +39,11 @@ export class Editor {
   settings: Settings = {
     ortho: false,
     osnap: true,
-    snapModes: new Set<SnapKind>(['end', 'mid', 'cen', 'quad', 'int', 'per', 'ins']),
+    snapModes: new Set<SnapKind>(['end', 'mid', 'cen', 'quad', 'int', 'per', 'tan', 'ins']),
     gridSnap: false,
+    polar: true,
+    polarInc: 15,
+    otrack: true,
   };
   ov: Overlay = { preview: [], selection: new Set(), hover: null, snap: null, window: null, cursor: null, ortho: false, picking: false };
   fileName: string | null = null;
@@ -170,8 +178,16 @@ export class Editor {
   }
 
   // ---------------- cursor resolution ----------------
-  /** Apply grid snap, ortho and osnap to the raw cursor. */
+  /** Points acquired for object snap tracking (hover a snap point briefly). */
+  tracked: Pt[] = [];
+  private hoverSnap: { p: Pt; t: number } | null = null;
+  /** Guide lines from the last cursor resolution (polar / tracking). */
+  private lastGuides: { a: Pt; b: Pt }[] = [];
+  private lastTip: string | null = null;
+
+  /** Apply grid snap, ortho, osnap, polar and object snap tracking to the raw cursor. */
   resolveCursor(raw: Pt): { p: Pt; snap: SnapHit | null } {
+    this.lastGuides = []; this.lastTip = null;
     const req = this.pending?.req;
     if (req?.pick || (!req && !this.cmdName)) return { p: raw, snap: null };
     const base = req?.base;
@@ -179,6 +195,8 @@ export class Editor {
       const hit = findSnap(this.d, raw, this.view.px(12), this.settings.snapModes, base ?? null);
       if (hit) return { p: hit.p, snap: hit };
     }
+    const tr = this.track(raw, base);
+    if (tr) return { p: tr, snap: null };
     let p = raw;
     if (this.settings.gridSnap) {
       const g = this.view.gridSpacing;
@@ -189,6 +207,61 @@ export class Editor {
       else p = { x: base.x, y: p.y };
     }
     return { p, snap: null };
+  }
+
+  /** Polar tracking from the base point and object snap tracking from acquired points. */
+  private track(raw: Pt, base?: Pt): Pt | null {
+    const st = this.settings;
+    const usePolar = st.polar && !st.ortho;
+    if (!usePolar && !(st.otrack && this.tracked.length)) return null;
+    const tol = this.view.px(9);
+    const inc = Math.max(1, st.polarInc) * Math.PI / 180;
+    type Cand = { o: Pt; a: number; off: number; src: 'polar' | 'track' };
+    const cands: Cand[] = [];
+    const alongAngles = (o: Pt, angles: number[], src: Cand['src']) => {
+      const v = { x: raw.x - o.x, y: raw.y - o.y };
+      const len = Math.hypot(v.x, v.y);
+      if (len < tol * 2) return;
+      for (const a of angles) {
+        const ux = Math.cos(a), uy = Math.sin(a);
+        const along = v.x * ux + v.y * uy;
+        if (along <= 0) continue;
+        const off = Math.abs(-v.x * uy + v.y * ux);
+        if (off < tol) cands.push({ o, a, off, src });
+      }
+    };
+    if (usePolar && base) {
+      const n = Math.round((2 * Math.PI) / inc);
+      alongAngles(base, Array.from({ length: n }, (_, i) => i * inc), 'polar');
+    }
+    if (st.otrack) {
+      const angs = usePolar ? Array.from({ length: Math.round((2 * Math.PI) / inc) }, (_, i) => i * inc) : [0, Math.PI / 2, Math.PI, 1.5 * Math.PI];
+      for (const t of this.tracked) alongAngles(t, angs, 'track');
+    }
+    if (!cands.length) return null;
+    cands.sort((x, y) => x.off - y.off);
+    const proj = (c: Cand) => { const ux = Math.cos(c.a), uy = Math.sin(c.a); const along = (raw.x - c.o.x) * ux + (raw.y - c.o.y) * uy; return { x: c.o.x + ux * along, y: c.o.y + uy * along }; };
+    const deg = (a: number) => Math.round(((a * 180) / Math.PI + 360) % 360);
+    // two non-parallel guides: snap to their intersection
+    for (let i = 0; i < cands.length; i++) for (let j = i + 1; j < cands.length; j++) {
+      const A = cands[i], B = cands[j];
+      if (A.o === B.o) continue;
+      const d1 = { x: Math.cos(A.a), y: Math.sin(A.a) }, d2 = { x: Math.cos(B.a), y: Math.sin(B.a) };
+      const den = d1.x * d2.y - d1.y * d2.x;
+      if (Math.abs(den) < 1e-6) continue;
+      const t = ((B.o.x - A.o.x) * d2.y - (B.o.y - A.o.y) * d2.x) / den;
+      const p = { x: A.o.x + d1.x * t, y: A.o.y + d1.y * t };
+      if (Math.hypot(p.x - raw.x, p.y - raw.y) > tol * 1.5) continue;
+      this.lastGuides = [{ a: A.o, b: p }, { a: B.o, b: p }];
+      this.lastTip = `교차 추적: ${deg(A.a)}° / ${deg(B.a)}°`;
+      return p;
+    }
+    const c = cands[0];
+    const p = proj(c);
+    this.lastGuides = [{ a: c.o, b: p }];
+    const L = Math.hypot(p.x - c.o.x, p.y - c.o.y);
+    this.lastTip = `${c.src === 'polar' ? '극좌표' : '객체 추적'}: ${L.toFixed(2)} < ${deg(c.a)}°`;
+    return p;
   }
 
   private updatePreview() {
@@ -212,6 +285,24 @@ export class Editor {
     const { p, snap } = this.resolveCursor(raw);
     this.ov.cursor = raw;
     this.ov.snap = snap;
+    this.ov.guides = this.lastGuides; this.ov.tip = this.lastTip;
+    // object snap tracking: hovering a snap point for a moment acquires it
+    if (snap && this.settings.otrack && this.pending && !this.pending.req.pick) {
+      const now = Date.now();
+      if (this.hoverSnap && Math.hypot(this.hoverSnap.p.x - snap.p.x, this.hoverSnap.p.y - snap.p.y) < 1e-9) {
+        if (now - this.hoverSnap.t > 400 && !this.tracked.some(t => Math.hypot(t.x - snap.p.x, t.y - snap.p.y) < 1e-9)) {
+          this.tracked = [...this.tracked.slice(-4), snap.p];
+        }
+      } else {
+        const hs = this.hoverSnap = { p: snap.p, t: now };
+        // the mouse may rest without further events: acquire after a pause
+        setTimeout(() => {
+          if (this.hoverSnap !== hs || !this.pending) return;
+          if (!this.tracked.some(t => Math.hypot(t.x - hs.p.x, t.y - hs.p.y) < 1e-9)) { this.tracked = [...this.tracked.slice(-4), hs.p]; this.ov.tracked = this.tracked; this.redraw(); }
+        }, 450);
+      }
+    } else this.hoverSnap = null;
+    this.ov.tracked = this.pending ? this.tracked : [];
     this.onCursor(p);
     const req = this.pending?.req;
     if (req?.pick && req.base) this.ov.window = { a: req.base, b: raw };
@@ -251,6 +342,7 @@ export class Editor {
     const p = this.pending;
     if (!p) return;
     this.pending = null;
+    this.tracked = []; this.ov.tracked = []; this.ov.guides = []; this.ov.tip = null;
     this.ov.preview = [];
     this.ov.window = null;
     this.ov.picking = false;

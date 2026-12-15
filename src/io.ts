@@ -303,6 +303,8 @@ let lastReport: ImportReport = { imported: 0, skipped: {} };
 export function fromDatabase(db: Any, dxfPaper?: { flags: boolean[]; limmax?: Pt }): Drawing {
   const d = new Drawing();
   const rep: ImportReport = { imported: 0, skipped: {} };
+  const iu = db.header?.INSUNITS;
+  if (typeof iu === 'number' && iu >= 0 && iu < 25) d.insunits = iu;
   d.layers = [];
   for (const l of db.tables?.LAYER?.entries || []) {
     d.layers.push({ name: l.name, color: Math.abs(l.colorIndex ?? 7) || 7, on: !l.off && !l.frozen && (l.colorIndex ?? 1) >= 0, locked: !!l.locked, linetype: (l.lineType || 'CONTINUOUS').toUpperCase() });
@@ -531,7 +533,7 @@ export function exportDxf(d: Drawing): string {
   // HEADER
   w.g(0, 'SECTION'); w.g(2, 'HEADER');
   w.g(9, '$ACADVER'); w.g(1, 'AC1009');
-  w.g(9, '$INSUNITS'); w.g(70, 4);
+  w.g(9, '$INSUNITS'); w.g(70, d.insunits);
   w.g(9, '$CLAYER'); w.g(8, safeName(d.currentLayer));
   w.g(9, '$LTSCALE'); w.g(40, d.ltscale);
   d.syncLayout();
