@@ -1,0 +1,203 @@
+// AutoCAD-style ribbon: tabs in the top bar, each tab shows its panels.
+// A panel has a few large buttons, stacks of small buttons (3 per column) and a ▾ overflow with more commands,
+// so many commands are available while the visible part stays simple.
+import { COMMANDS } from './commands';
+import { icon } from './icons';
+
+export interface Panel {
+  title: string;
+  large?: string[];
+  small?: string[];
+  more?: string[];
+  /** Custom content (e.g. layer selectors). */
+  custom?: () => HTMLElement;
+}
+export interface Tab { id: string; title: string; panels: Panel[] }
+
+export const TABS: Tab[] = [
+  {
+    id: 'home', title: '홈', panels: [
+      { title: '그리기', large: ['LINE', 'PLINE', 'CIRCLE', 'ARC'], small: ['RECTANG', 'POLYGON', 'POINT'], more: ['TEXT'] },
+      { title: '수정', large: ['MOVE', 'COPY'], small: ['ROTATE', 'MIRROR', 'SCALE', 'TRIM', 'EXTEND', 'OFFSET'], more: ['FILLET', 'EXPLODE', 'ERASE', 'CHPROP'] },
+      { title: '주석', large: ['TEXT'], small: ['DIMLINEAR', 'DIMALIGNED'] },
+      { title: '도면층', custom: undefined },
+      { title: '블록', large: ['INSERT'], small: ['BLOCK', 'ATTEDIT'] },
+      { title: '클립보드', large: ['PASTECLIP'], small: ['COPYCLIP', 'CUTCLIP', 'COPYBASE'], more: ['PASTEORIG'] },
+      { title: '유틸리티', small: ['DIST', 'ID', 'SELECTALL'], more: ['ZOOM', 'ZOOMEXTENTS'] },
+    ],
+  },
+  {
+    id: 'insert', title: '삽입', panels: [
+      { title: '블록', large: ['INSERT', 'BLOCK'], small: ['ATTEDIT', 'EXPLODE'] },
+      { title: '가져오기', large: ['PDFIMPORT', 'OPEN'] },
+      { title: '클립보드', large: ['PASTECLIP'], small: ['PASTEORIG', 'COPYCLIP', 'COPYBASE'] },
+    ],
+  },
+  {
+    id: 'annotate', title: '주석', panels: [
+      { title: '문자', large: ['TEXT'] },
+      { title: '치수', large: ['DIMLINEAR'], small: ['DIMALIGNED'] },
+      { title: '표 · 도곽', large: ['TITLEBLOCK'], small: ['BOM', 'IOLIST', 'CROSSREF'] },
+    ],
+  },
+  {
+    id: 'elec', title: '전기', panels: [
+      { title: '심볼', large: ['SYMPALETTE'], small: ['SYMBOL', 'ATTEDIT'] },
+      { title: '회로', large: ['WIRE', 'WIRENO'], small: ['JUNCTION', 'LADDER'] },
+      { title: '보고서', large: ['BOM'], small: ['IOLIST', 'CROSSREF'] },
+      { title: '도면', large: ['TITLEBLOCK'] },
+    ],
+  },
+  {
+    id: 'output', title: '출력', panels: [
+      { title: '출력', large: ['PLOT'] },
+      { title: '변환', large: ['PDFIMPORT'], small: ['SAVEAS'] },
+    ],
+  },
+  {
+    id: 'view', title: '보기', panels: [
+      { title: '탐색', large: ['ZOOMEXTENTS'], small: ['ZOOM'] },
+      { title: '도면', large: ['NEW'], small: ['NEXTDOC', 'PREVDOC', 'CLOSE'], more: ['CLOSEALL'] },
+      { title: '화면', large: ['CLEANSCREEN'], small: ['RIBBON', 'COMMANDLINE', 'LAYER'], more: ['SYMPALETTE'] },
+      { title: '도구', large: ['ALIASEDIT', 'OPTIONS'], small: ['HELP', 'ABOUT'] },
+    ],
+  },
+];
+
+/** Items of the application menu (EZCAD ▾). */
+export const APP_MENU = ['NEW', 'OPEN', 'QSAVE', 'SAVEAS', '-', 'PLOT', 'PDFIMPORT', '-', 'CLOSE', 'CLOSEALL', '-', 'ALIASEDIT', 'OPTIONS', 'ABOUT'];
+/** Quick access toolbar. */
+export const QUICK = ['NEW', 'OPEN', 'QSAVE', 'UNDO', 'REDO', 'PLOT'];
+
+const def = (name: string) => COMMANDS.find(c => c.name === name);
+const tip = (name: string) => { const d = def(name); return d ? `${d.ko} (${name}${d.aliases.length ? ', ' + d.aliases[0] : ''})` : name; };
+
+export interface RibbonHost {
+  run: (name: string) => void;
+  layerPanel: () => HTMLElement;
+  active: () => string | null;
+}
+
+let current = localStorage.getItem('ezcad.ribtab') || 'home';
+let popup: HTMLElement | null = null;
+const closePopup = () => { popup?.remove(); popup = null; };
+window.addEventListener('mousedown', ev => { if (popup && !popup.contains(ev.target as Node) && !(ev.target as HTMLElement).closest?.('.rmore, .appmenu-btn')) closePopup(); }, true);
+window.addEventListener('keydown', ev => { if (ev.key === 'Escape') closePopup(); }, true);
+
+function bigBtn(name: string, h: RibbonHost): HTMLButtonElement {
+  const b = document.createElement('button');
+  b.className = 'rbtn big';
+  b.dataset.cmd = name;
+  b.title = tip(name);
+  b.innerHTML = icon(name) + `<span>${def(name)?.ko ?? name}</span>`;
+  b.onclick = () => { closePopup(); h.run(name); };
+  return b;
+}
+function smallBtn(name: string, h: RibbonHost): HTMLButtonElement {
+  const b = document.createElement('button');
+  b.className = 'rbtn small';
+  b.dataset.cmd = name;
+  b.title = tip(name);
+  b.innerHTML = icon(name) + `<span>${def(name)?.ko ?? name}</span>`;
+  b.onclick = () => { closePopup(); h.run(name); };
+  return b;
+}
+
+function showPopup(anchor: HTMLElement, items: string[], h: RibbonHost, cls = 'rpopup') {
+  closePopup();
+  const p = document.createElement('div');
+  p.className = cls;
+  for (const it of items) {
+    if (it === '-') { const s = document.createElement('div'); s.className = 'sep'; p.appendChild(s); continue; }
+    p.appendChild(smallBtn(it, h));
+  }
+  const r = anchor.getBoundingClientRect();
+  p.style.left = `${Math.max(4, Math.min(r.left, window.innerWidth - 230))}px`;
+  p.style.top = `${r.bottom + 2}px`;
+  document.body.appendChild(p);
+  popup = p;
+}
+
+export function renderTabs(h: RibbonHost, onTabClick: (sameTab: boolean) => void) {
+  const bar = document.querySelector('#ribtabs') as HTMLElement;
+  bar.innerHTML = '';
+  for (const t of TABS) {
+    const b = document.createElement('button');
+    b.className = 'ribtab' + (t.id === current ? ' on' : '');
+    b.textContent = t.title;
+    b.onclick = () => {
+      const same = t.id === current;
+      current = t.id;
+      localStorage.setItem('ezcad.ribtab', current);
+      renderTabs(h, onTabClick);
+      renderRibbon(h);
+      onTabClick(same);
+    };
+    bar.appendChild(b);
+  }
+}
+
+export function renderRibbon(h: RibbonHost) {
+  closePopup();
+  const rib = document.querySelector('#ribbon') as HTMLElement;
+  rib.innerHTML = '';
+  const tab = TABS.find(t => t.id === current) ?? TABS[0];
+  for (const p of tab.panels) {
+    const grp = document.createElement('div');
+    grp.className = 'rgroup';
+    const body = document.createElement('div');
+    body.className = 'rbody';
+    if (p.title === '도면층' && !p.large) body.appendChild(h.layerPanel());
+    for (const n of p.large ?? []) if (def(n)) body.appendChild(bigBtn(n, h));
+    const small = (p.small ?? []).filter(def);
+    for (let i = 0; i < small.length; i += 3) {
+      const col = document.createElement('div');
+      col.className = 'rcol';
+      for (const n of small.slice(i, i + 3)) col.appendChild(smallBtn(n, h));
+      body.appendChild(col);
+    }
+    grp.appendChild(body);
+    const t = document.createElement('div');
+    t.className = 'rtitle';
+    t.textContent = p.title;
+    const more = (p.more ?? []).filter(def);
+    if (more.length) {
+      const m = document.createElement('button');
+      m.className = 'rmore';
+      m.textContent = '▾';
+      m.title = '명령 더 보기';
+      m.onclick = () => (popup ? closePopup() : showPopup(grp, more, h));
+      t.appendChild(m);
+    }
+    grp.appendChild(t);
+    rib.appendChild(grp);
+  }
+  highlight(h);
+}
+
+export function renderAppBar(h: RibbonHost) {
+  const m = document.querySelector('#appmenu') as HTMLElement;
+  m.innerHTML = '';
+  const b = document.createElement('button');
+  b.className = 'appmenu-btn';
+  b.innerHTML = 'EZCAD <small>▾</small>';
+  b.title = '파일 메뉴';
+  b.onclick = () => (popup ? closePopup() : showPopup(b, APP_MENU.filter(n => n === '-' || def(n)), h, 'rpopup appmenu'));
+  m.appendChild(b);
+  const q = document.querySelector('#qat') as HTMLElement;
+  q.innerHTML = '';
+  for (const n of QUICK) {
+    if (!def(n)) continue;
+    const x = document.createElement('button');
+    x.className = 'qbtn';
+    x.title = tip(n);
+    x.innerHTML = icon(n);
+    x.onclick = () => h.run(n);
+    q.appendChild(x);
+  }
+}
+
+export function highlight(h: RibbonHost) {
+  const a = h.active();
+  document.querySelectorAll<HTMLElement>('.rbtn').forEach(b => b.classList.toggle('active', b.dataset.cmd === a));
+}

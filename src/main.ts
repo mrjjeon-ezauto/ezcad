@@ -1,6 +1,7 @@
 import { Editor } from './editor';
 import { COMMANDS, findCommand, runCommand, registerCommand, type CmdDef } from './commands';
 import { icon } from './icons';
+import { renderAppBar, renderTabs as renderRibbonTabs, renderRibbon, highlight, type RibbonHost } from './ribbon';
 import { aciToCss, ACI_NAMES } from './aci';
 import { BYLAYER, Drawing } from './model';
 import { importBytes, exportDxf } from './io';
@@ -363,50 +364,11 @@ registerCommand({ name: 'SELECTALL', ko: '모두 선택', aliases: [], fn: async
 registerCommand({ name: 'ABOUT', ko: '정보', aliases: [], fn: async () => { await dialog('EZCAD', `EZCAD v${VERSION}\n윈도우·맥 공용 2D CAD`, ['확인']); } });
 
 // ---------------- ribbon ----------------
-const GROUPS: { title: string; cmds: string[] }[] = [
-  { title: '그리기', cmds: ['LINE', 'PLINE', 'CIRCLE', 'ARC', 'RECTANG', 'POLYGON', 'TEXT', 'POINT'] },
-  { title: '수정', cmds: ['MOVE', 'COPY', 'ROTATE', 'SCALE', 'MIRROR', 'OFFSET', 'TRIM', 'EXTEND', 'FILLET', 'EXPLODE', 'ERASE'] },
-  { title: '주석', cmds: ['DIMLINEAR', 'DIMALIGNED'] },
-  { title: '블록', cmds: ['BLOCK', 'INSERT'] },
-  { title: '클립보드', cmds: ['COPYCLIP', 'CUTCLIP', 'PASTECLIP', 'COPYBASE'] },
-  { title: '유틸리티', cmds: ['DIST', 'ZOOMEXTENTS', 'ZOOM', 'UNDO', 'REDO'] },
-  { title: '전기', cmds: ['SYMPALETTE', 'WIRE', 'WIRENO', 'LADDER', 'ATTEDIT', 'BOM', 'IOLIST', 'TITLEBLOCK'] },
-  { title: '출력 · 변환', cmds: ['PLOT', 'PDFIMPORT', 'ALIASEDIT'] },
-];
-
-function buildRibbon() {
-  const rib = $('#ribbon');
-  rib.innerHTML = '';
-  for (const g of GROUPS) {
-    const grp = document.createElement('div');
-    grp.className = 'rgroup';
-    const btns = document.createElement('div');
-    btns.className = 'rbtns';
-    for (const name of g.cmds) {
-      const def = COMMANDS.find(c => c.name === name)!;
-      const b = document.createElement('button');
-      b.className = 'rbtn';
-      b.dataset.cmd = name;
-      b.title = `${def.ko} (${name}${def.aliases.length ? ', ' + def.aliases[0] : ''})`;
-      b.innerHTML = icon(name) + `<span>${def.ko}</span>`;
-      b.onclick = () => startCommand(def);
-      btns.appendChild(b);
-    }
-    grp.appendChild(btns);
-    const t = document.createElement('div');
-    t.className = 'rtitle';
-    t.textContent = g.title;
-    grp.appendChild(t);
-    rib.appendChild(grp);
-  }
-  // layer / properties group
+function layerPanel(): HTMLElement {
   const grp = document.createElement('div');
-  grp.className = 'rgroup';
-  grp.innerHTML = `<div class="rbtns" style="flex-direction:column;align-items:stretch">
-      <div style="display:flex;gap:4px;align-items:center"><button class="rbtn" data-cmd="LAYER" title="도면층 관리 (LA)" style="width:40px;height:40px">${icon('LAYER')}</button>
-      <div style="display:flex;flex-direction:column"><select id="layersel" title="현재 도면층"></select><select id="colorsel" title="현재 색상"></select></div></div>
-    </div><div class="rtitle">도면층 · 특성</div>`;
-  rib.appendChild(grp);
+  grp.className = 'rlayer';
+  grp.innerHTML = `<button class="rbtn big" data-cmd="LAYER" title="도면층 관리 (LA)">${icon('LAYER')}<span>도면층</span></button>
+      <div class="rcol"><select id="layersel" title="현재 도면층"></select><select id="colorsel" title="현재 색상"></select></div>`;
   grp.querySelector<HTMLButtonElement>('[data-cmd=LAYER]')!.onclick = () => toggleLayerPanel();
   const cs = grp.querySelector<HTMLSelectElement>('#colorsel')!;
   cs.innerHTML = `<option value="256">ByLayer</option>` + [1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => `<option value="${i}">■ ${i} ${ACI_NAMES[i]}</option>`).join('');
@@ -427,11 +389,25 @@ function buildRibbon() {
     } else ed.d.currentLayer = v;
     refreshLayerUi();
   };
+  return grp;
 }
 
-function highlightRibbon() {
-  document.querySelectorAll<HTMLElement>('.rbtn').forEach(b => b.classList.toggle('active', b.dataset.cmd === ed.cmdName));
+const ribbonHost: RibbonHost = {
+  run: name => { const d = findCommand(name); if (d) startCommand(d); },
+  layerPanel,
+  active: () => ed.cmdName,
+};
+function buildRibbon() {
+  renderAppBar(ribbonHost);
+  // clicking a tab while the ribbon is hidden shows it again; clicking the active tab hides / shows it (AutoCAD style)
+  renderRibbonTabs(ribbonHost, same => {
+    if (layout.rib === 'hidden') { layout.rib = 'full'; applyLayout(); }
+    else if (same) { layout.rib = 'hidden'; applyLayout(); }
+  });
+  renderRibbon(ribbonHost);
+  refreshLayerUi();
 }
+const highlightRibbon = () => highlight(ribbonHost);
 
 // ---------------- electrical symbol palette ----------------
 function toggleSymPanel(force?: boolean) {
@@ -686,14 +662,6 @@ registerCommand({
 });
 window.addEventListener('resize', resize);
 
-// file buttons
-const fileBtns: [string, string][] = [['NEW', '새 시트'], ['OPEN', '열기'], ['QSAVE', '저장'], ['SAVEAS', '다른 이름으로'], ['PLOT', '출력'], ['PDFIMPORT', 'PDF 가져오기'], ['ALIASEDIT', '단축키'], ['OPTIONS', '옵션']];
-for (const [c, label] of fileBtns) {
-  const b = document.createElement('button');
-  b.textContent = label;
-  b.onclick = () => startCommand(findCommand(c)!);
-  $('#filebtns').appendChild(b);
-}
 
 window.addEventListener('beforeunload', ev => { stashDoc(); if (docs.some(x => x.dirty) && !isTauri) { ev.preventDefault(); } });
 

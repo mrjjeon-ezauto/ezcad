@@ -3,11 +3,6 @@ html, body { margin: 0; height: 100%; background: #1b1f24; color: #d6dde5; font:
 #app { display: grid; grid-template-rows: 34px auto 28px 1fr var(--cmdh, 104px) 26px; height: 100vh; }
 
 #topbar { display: flex; align-items: center; gap: 12px; padding: 0 10px; background: #2b323b; border-bottom: 1px solid #3a434e; }
-.brand { font-weight: 700; color: #e8b33a; letter-spacing: .5px; white-space: nowrap; }
-.brand span { font-weight: 400; color: #9aa5b1; font-size: 11px; margin-left: 4px; }
-#filebtns { display: flex; gap: 2px; }
-#filebtns button { background: none; border: 0; color: #d6dde5; padding: 5px 9px; border-radius: 4px; cursor: pointer; font: inherit; }
-#filebtns button:hover { background: #3a4450; }
 #doctitle { margin-left: auto; color: #9aa5b1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 #ribbon { display: flex; gap: 0; background: #262c34; border-bottom: 1px solid #3a434e; padding: 4px 6px 0; overflow-x: auto; }
@@ -100,18 +95,6 @@ table.sc select { width: 100%; }
 .sym svg { width: 40px; height: 40px; color: #e6edf3; }
 .sym span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 
-/* ribbon size modes: full (2 rows), compact (1 row icons), hidden */
-#ribbon { scrollbar-width: thin; }
-body.rib-compact #ribbon { padding: 2px 4px; }
-body.rib-compact .rbtns { grid-template-rows: auto; }
-body.rib-compact .rtitle, body.rib-compact .rbtn span { display: none; }
-body.rib-compact .rbtn { width: 30px; height: 30px; }
-body.rib-compact .rbtn svg { width: 20px; height: 20px; }
-body.rib-compact .rgroup { flex-direction: row; align-items: center; padding: 0 4px; }
-body.rib-compact .rgroup .rbtns[style], body.rib-compact .rgroup div[style*="column"] { flex-direction: row !important; align-items: center !important; gap: 4px; }
-body.rib-compact .rbtn[data-cmd=LAYER] { width: 30px !important; height: 30px !important; }
-body.rib-compact .rgroup select { min-width: 110px; margin: 0 2px; }
-body.rib-hidden #ribbon { height: 0; padding: 0; border: 0; overflow: hidden; }
 #ribtoggle { margin-left: 8px; background: none; border: 1px solid #4a5868; color: #c4ced8; border-radius: 4px; padding: 2px 8px; cursor: pointer; font: inherit; font-size: 12px; white-space: nowrap; }
 #ribtoggle:hover { background: #3a4450; }
 /* command area splitter */
@@ -120,3 +103,46 @@ body.rib-hidden #ribbon { height: 0; padding: 0; border: 0; overflow: hidden; }
 #cmdcollapse { background: none; border: 0; color: #8592a0; cursor: pointer; font-size: 12px; padding: 0 4px; margin-left: auto; }
 #cmdcollapse:hover { color: #fff; }
 body.cmd-collapsed #history { display: none; }
+
+/* ---------- AutoCAD-style top bar + ribbon tabs ---------- */
+#topbar { gap: 6px; padding: 0 8px; }
+#topbar .ver { color: #8592a0; font-size: 11px; margin-right: 6px; }
+.appmenu-btn { background: #b8372d; color: #fff; border: 0; border-radius: 4px; font: inherit; font-weight: 700; padding: 3px 10px; cursor: pointer; letter-spacing: .5px; }
+.appmenu-btn small { font-weight: 400; opacity: .8; }
+.appmenu-btn:hover { background: #d0443a; }
+#qat { display: flex; gap: 1px; padding: 0 4px; border-right: 1px solid #3a434e; }
+.qbtn { width: 26px; height: 24px; display: flex; align-items: center; justify-content: center; background: none; border: 1px solid transparent; border-radius: 3px; cursor: pointer; padding: 0; }
+.qbtn:hover { background: #3a4450; border-color: #4a5868; }
+.qbtn svg { width: 16px; height: 16px; stroke: #cfe3ff; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#ribtabs { display: flex; align-self: stretch; align-items: flex-end; gap: 1px; margin-left: 4px; }
+.ribtab { background: none; border: 1px solid transparent; border-bottom: 0; color: #aab6c3; font: inherit; padding: 5px 14px 6px; cursor: pointer; border-radius: 4px 4px 0 0; }
+.ribtab:hover { color: #fff; background: #333b45; }
+.ribtab.on { background: #262c34; color: #fff; border-color: #3a434e; font-weight: 600; box-shadow: inset 0 2px 0 #e8b33a; }
+#ribbon { align-items: stretch; padding: 3px 4px 0; }
+.rgroup { position: relative; padding: 0 5px; }
+.rbody { display: flex; align-items: flex-start; gap: 2px; flex: 1; }
+.rcol { display: flex; flex-direction: column; gap: 1px; }
+.rbtn.big { width: auto; min-width: 46px; height: 66px; padding: 3px 5px; justify-content: flex-start; }
+.rbtn.big svg { width: 30px; height: 30px; margin-top: 4px; }
+.rbtn.big span { font-size: 11px; }
+.rbtn.small { width: auto; height: 22px; flex-direction: row; justify-content: flex-start; gap: 5px; padding: 0 6px 0 3px; }
+.rbtn.small svg { width: 16px; height: 16px; }
+.rbtn.small span { font-size: 11.5px; }
+.rtitle { display: flex; align-items: center; justify-content: center; gap: 2px; margin-top: 2px; border-top: 1px solid #323a44; }
+.rmore { background: none; border: 0; color: #9aa5b1; cursor: pointer; font-size: 11px; padding: 0 4px; border-radius: 3px; }
+.rmore:hover { background: #3a4450; color: #fff; }
+.rlayer { display: flex; gap: 4px; align-items: flex-start; }
+.rlayer .rcol { gap: 4px; padding-top: 4px; }
+.rpopup { position: fixed; z-index: 20; display: flex; flex-direction: column; gap: 1px; min-width: 190px; background: #2b323b; border: 1px solid #4a5868; border-radius: 5px; padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.rpopup .rbtn.small { height: 26px; }
+.rpopup .sep { height: 1px; background: #3a434e; margin: 3px 2px; }
+.rpopup.appmenu { min-width: 220px; }
+/* compact: one row of icons, no labels */
+body.rib-compact #ribbon { padding: 2px 4px; }
+body.rib-compact .rtitle, body.rib-compact .rbtn span { display: none; }
+body.rib-compact .rbody, body.rib-compact .rcol, body.rib-compact .rlayer { flex-direction: row; align-items: center; }
+body.rib-compact .rbtn.big, body.rib-compact .rbtn.small { width: 28px; min-width: 28px; height: 28px; padding: 0; justify-content: center; }
+body.rib-compact .rbtn.big svg, body.rib-compact .rbtn.small svg { width: 18px; height: 18px; margin: 0; }
+body.rib-compact .rlayer .rcol { padding: 0; }
+body.rib-compact .rgroup select { min-width: 110px; margin: 0 2px; }
+body.rib-hidden #ribbon { height: 0; padding: 0; border: 0; overflow: hidden; }
