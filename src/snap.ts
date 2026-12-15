@@ -51,7 +51,7 @@ function keyPoints(e: Entity, d?: Drawing): SnapHit[] {
       break;
     case 'point': out.push({ p: e.p, kind: 'end' }); break;
     case 'ellipse': out.push({ p: e.c, kind: 'cen' }); break;
-    case 'dim': { const g = dimGeometry(e); out.push({ p: e.p1, kind: 'end' }, { p: e.p2, kind: 'end' }, { p: g.q1, kind: 'end' }, { p: g.q2, kind: 'end' }); break; }
+    case 'dim': { const g = dimGeometry(e, d?.dimStyle(e.style)); out.push({ p: e.p1, kind: 'end' }, { p: e.p2, kind: 'end' }, { p: g.q1, kind: 'end' }, { p: g.q2, kind: 'end' }); break; }
     case 'fill': for (const l of e.loops) for (const p of l) out.push({ p, kind: 'end' }); break;
   }
   return out;

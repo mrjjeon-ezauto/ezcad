@@ -22,7 +22,7 @@ export const TABS: Tab[] = [
       { title: '주석', large: ['TEXT', 'DIMLINEAR'], small: ['MTEXT', 'LEADER', 'DIMRADIUS'], more: ['DIMALIGNED', 'DIMDIAMETER', 'DIMANGULAR', 'DIMCONTINUE', 'DIMBASELINE', 'TEXTEDIT'] },
       { title: '도면층', small: ['LAYOFF', 'LAYISO', 'LAYON'], more: ['LAYLCK', 'LAYULK', 'LAYCUR', 'LAYMCUR', 'LAYMCH'] },
       { title: '블록', large: ['INSERT'], small: ['BLOCK', 'ATTEDIT'] },
-      { title: '특성', large: ['PROPERTIES', 'MATCHPROP'], small: ['CHPROP', 'LIST'] },
+      { title: '특성', large: ['PROPERTIES', 'MATCHPROP'], small: ['LINETYPE', 'LTSCALE', 'LIST', 'CHPROP'] },
       { title: '클립보드', large: ['PASTECLIP'], small: ['COPYCLIP', 'CUTCLIP', 'COPYBASE'], more: ['PASTEORIG'] },
       { title: '유틸리티', small: ['DIST', 'AREA', 'ID'], more: ['SELECTALL', 'ZOOM', 'ZOOMEXTENTS', 'PAN'] },
     ],
@@ -38,6 +38,7 @@ export const TABS: Tab[] = [
     id: 'annotate', title: '주석', panels: [
       { title: '문자', large: ['MTEXT', 'TEXT'], small: ['TEXTEDIT'] },
       { title: '치수', large: ['DIMLINEAR'], small: ['DIMALIGNED', 'DIMRADIUS', 'DIMDIAMETER', 'DIMANGULAR', 'DIMCONTINUE', 'DIMBASELINE'] },
+      { title: '스타일', large: ['STYLE', 'DIMSTYLE'], small: ['LINETYPE', 'LTSCALE', 'DIMSCALE'] },
       { title: '지시선', large: ['LEADER'] },
       { title: '마크업', large: ['REVCLOUD', 'HATCH'] },
       { title: '표 · 도곽', large: ['TITLEBLOCK'], small: ['BOM', 'IOLIST', 'CROSSREF'] },

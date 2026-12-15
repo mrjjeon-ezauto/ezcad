@@ -1,4 +1,5 @@
 // PLOT: vector PDF output of the drawing (paper size, area, scale, monochrome).
+import { ltPattern } from './styles';
 import { insertAttrTexts } from './electrical';
 import { jsPDF } from 'jspdf';
 import type { Drawing, Entity, Pt } from './model';
@@ -26,18 +27,22 @@ export interface PlotOptions {
   center: boolean;
 }
 
-export interface FlatPath { pts: Pt[]; color: number; closed: boolean; fill: boolean }
-export interface FlatText { p: Pt; h: number; rot: number; text: string; align: 0 | 1 | 2; color: number; mirrored: boolean }
+export interface FlatPath { pts: Pt[]; color: number; closed: boolean; fill: boolean; dash?: number[] }
+export interface FlatText { p: Pt; h: number; rot: number; text: string; align: 0 | 1 | 2; color: number; mirrored: boolean; wf?: number }
 
 /** Flatten the drawing into world-space polylines and texts (blocks and dimensions expanded). */
 export function flatten(d: Drawing): { paths: FlatPath[]; texts: FlatText[] } {
   const paths: FlatPath[] = [];
   const texts: FlatText[] = [];
-  const walk = (e: Entity, m: Mat, parentColor: number, depth: number) => {
+  const walk = (e: Entity, m: Mat, parentColor: number, depth: number, parentLt = 'CONTINUOUS') => {
     const color = d.colorOf(e, parentColor);
-    const P = (pts: Pt[], closed = false, fill = false) => paths.push({ pts: pts.map(p => apply(m, p)), color, closed, fill });
-    const T = (p: Pt, h: number, rot: number, text: string, align: 0 | 1 | 2) =>
-      texts.push({ p: apply(m, p), h: h * matScaleFactor(m), rot: rot + matAngle(m), text, align, color, mirrored: matDet(m) < 0 });
+    const ltName = d.ltOf(e, parentLt);
+    const pat = ltPattern(ltName);
+    const k = d.ltscale * matScaleFactor(m);
+    const dash = pat && pat.length && e.type !== 'dim' ? pat.map(v => Math.abs(v) * k) : undefined;
+    const P = (pts: Pt[], closed = false, fill = false) => paths.push({ pts: pts.map(p => apply(m, p)), color, closed, fill, dash: fill ? undefined : dash });
+    const T = (p: Pt, h: number, rot: number, text: string, align: 0 | 1 | 2, wf = 1) =>
+      texts.push({ p: apply(m, p), h: h * matScaleFactor(m), rot: rot + matAngle(m), text, align, color, mirrored: matDet(m) < 0, wf });
     switch (e.type) {
       case 'line': P([e.p1, e.p2]); break;
       case 'circle': P(arcPoints(e.c, e.r, 0, TAU, 128), true); break;
@@ -54,20 +59,20 @@ export function flatten(d: Drawing): { paths: FlatPath[]; texts: FlatText[] } {
       }
       case 'ellipse': P(ellipsePoints(e.c, e.major, e.ratio, e.t1, e.t2)); break;
       case 'point': P([e.p, { x: e.p.x + 1e-6, y: e.p.y }]); break;
-      case 'text': T(e.p, e.h, e.rot, e.text, e.align); break;
+      case 'text': T(e.p, e.h, e.rot, e.text, e.align, d.textStyle(e.style).width || 1); break;
       case 'insert': {
         const b = d.blocks.get(e.name);
         if (!b || depth > 8) break;
         const mm = matMul(m, insertMatrix(e, b.base));
-        for (const be of b.ents) walk(be, mm, color, depth + 1);
+        for (const be of b.ents) walk(be, mm, color, depth + 1, ltName);
         if (e.attrs) for (const t of insertAttrTexts(d, e)) T(t.p, t.h, 0, t.text, t.align);
         break;
       }
       case 'dim': {
-        const g = dimGeometry(e);
+        const g = dimGeometry(e, d.dimStyle(e.style));
         for (const l of g.lines) P(l);
         for (const a of g.arrows) P(a, true, true);
-        T(g.textPos, e.h, g.rot, g.text, 1);
+        T(g.textPos, g.h, g.rot, g.text, 1);
         break;
       }
       case 'fill': for (const l of e.loops) P(l, true, true); break;
@@ -135,6 +140,8 @@ export async function plotPdf(d: Drawing, o: PlotOptions, fontUrl: string): Prom
     const [r, g, b] = rgb(path.color, o.mono);
     doc.setDrawColor(r, g, b);
     doc.setFillColor(r, g, b);
+    if (path.dash) doc.setLineDashPattern(path.dash.map(v => Math.max(v * s, 0.1)), 0);
+    else doc.setLineDashPattern([], 0);
     const start = path.pts[0];
     const segs: [number, number][] = [];
     for (let i = 1; i < path.pts.length; i++) segs.push([X(path.pts[i]) - X(path.pts[i - 1]), Y(path.pts[i]) - Y(path.pts[i - 1])]);
@@ -152,10 +159,11 @@ export async function plotPdf(d: Drawing, o: PlotOptions, fontUrl: string): Prom
       // cap height of NanumGothic ~ 0.72 em
       doc.setFontSize((hmm / 0.72) / 0.352778);
       const deg = (t.rot * 180) / Math.PI;
-      const w = doc.getTextWidth(t.text);
+      const wf = t.wf ?? 1;
+      const w = doc.getTextWidth(t.text) * wf;
       const shift = t.align === 1 ? -w / 2 : t.align === 2 ? -w : 0;
       const x = X(t.p) + shift * Math.cos(t.rot), y = Y(t.p) - shift * Math.sin(t.rot);
-      doc.text(t.text, x, y, { angle: deg, baseline: 'alphabetic' });
+      doc.text(t.text, x, y, { angle: deg, baseline: 'alphabetic', ...(wf !== 1 ? { horizontalScale: wf } : {}) });
     }
   }
   return new Uint8Array(doc.output('arraybuffer'));

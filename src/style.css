@@ -160,3 +160,14 @@ body.rib-hidden #ribbon { height: 0; padding: 0; border: 0; overflow: hidden; }
 .proptable input, .proptable select { width: 100%; background: #1f252c; border: 1px solid #3a434e; color: #e6edf3; padding: 2px 4px; font: inherit; }
 .proptable input.ro { background: transparent; border-color: transparent; color: #9aa5b1; }
 .proptable input[type=checkbox] { width: auto; }
+
+/* style managers (LINETYPE / STYLE / DIMSTYLE) */
+.stylemgr { display: flex; gap: 12px; align-items: flex-start; }
+.stylemgr select[size] { background: #1b2027; color: #dfe6ee; border: 1px solid #3a434e; border-radius: 4px; }
+.stylepreview { margin-top: 8px; padding: 10px; background: #11151a; border: 1px solid #3a434e; border-radius: 4px; font-size: 22px; color: #e9eef4; transform-origin: left center; white-space: nowrap; overflow: hidden; }
+.tblwrap { max-height: 300px; overflow: auto; margin: 6px 0; }
+.lttable tr { cursor: pointer; }
+.lttable tr.cur td { background: #22405f; }
+.lttable td { color: #cfd8e2; padding: 2px 6px; }
+.ltcell { background: transparent; color: inherit; border: 1px solid #3a434e; font-size: 11px; max-width: 110px; }
+#ltsel { max-width: 140px; }

@@ -14,7 +14,8 @@ import { registerCommand, type CmdDef } from './commands';
 import { fieldsDialog, modal } from './dialogs';
 
 type Cmd = (ed: Editor) => Promise<void>;
-const base = (ed: Editor) => ({ layer: ed.d.currentLayer, color: ed.d.currentColor });
+const base = (ed: Editor) => ({ layer: ed.d.currentLayer, color: ed.d.currentColor, ...(ed.d.currentLt !== 'BYLAYER' ? { lt: ed.d.currentLt } : {}) });
+const tstyle = (ed: Editor) => (/^standard$/i.test(ed.d.currentTextStyle) ? {} : { style: ed.d.currentTextStyle });
 const G = (e: Record<string, unknown>) => ({ id: -1, layer: '0', color: 7, ...e }) as unknown as Entity;
 const isPt = (p: Pt | string | null): p is Pt => !!p && typeof p !== 'string';
 
@@ -212,7 +213,7 @@ const MTEXT: Cmd = async ed => {
   }
   const top = Math.max(a.y, b.y), left = Math.min(a.x, b.x);
   ed.d.checkpoint();
-  lines.forEach((t, i) => { if (t) ed.d.add<TextEnt>({ type: 'text', ...base(ed), p: { x: left, y: top - h - i * h * 1.667 }, h, rot: 0, text: t, align: 0 }); });
+  lines.forEach((t, i) => { if (t) ed.d.add<TextEnt>({ type: 'text', ...base(ed), ...tstyle(ed), p: { x: left, y: top - h - i * h * 1.667 }, h, rot: 0, text: t, align: 0 }); });
   ed.modified();
 };
 
@@ -543,7 +544,7 @@ function radialDim(diameter: boolean): Cmd {
     const e = await ed.pickEntity(diameter ? '지름 치수를 기입할 원/호 선택' : '반지름 치수를 기입할 원/호 선택');
     if (!e || typeof e === 'string') return;
     if (e.type !== 'circle' && e.type !== 'arc') { ed.log('원이나 호를 선택하세요.'); return; }
-    const h = ed.d.dimHeight, asz = h * 1.2;
+    const h = ed.d.dimH, asz = h * 1.2;
     const mk = (p: Pt): Entity[] => {
       const a = angleOf(e.c, p);
       const P = polar(e.c, e.r, a), Q = diameter ? polar(e.c, e.r, a + Math.PI) : e.c;
@@ -572,7 +573,7 @@ const DIMANGULAR: Cmd = async ed => {
   if (!l2 || typeof l2 === 'string' || l2.type !== 'line') { if (l2) ed.log('선을 선택하세요.'); return; }
   const C = lineLine(l1.p1, l1.p2, l2.p1, l2.p2);
   if (!C) { ed.log('평행한 선입니다.'); return; }
-  const h = ed.d.dimHeight;
+  const h = ed.d.dimH;
   const dirs = [angleOf(C, dist(C, l1.p1) > dist(C, l1.p2) ? l1.p1 : l1.p2), angleOf(C, dist(C, l2.p1) > dist(C, l2.p2) ? l2.p1 : l2.p2)];
   const mk = (p: Pt): Entity[] => {
     const r = Math.max(dist(C, p), h);
@@ -610,12 +611,12 @@ function chainDim(baseline: boolean): Cmd {
       const mk = (p: Pt): DimEnt => {
         let dp = prev!.dp;
         if (baseline) {
-          const off = ed.d.dimHeight * 3;
+          const off = ed.d.dimH * 3;
           const n = prev!.angle === null ? { x: -(prev!.p2.y - prev!.p1.y), y: prev!.p2.x - prev!.p1.x } : prev!.angle === 0 ? { x: 0, y: 1 } : { x: 1, y: 0 };
           const nl = len(n) || 1, side = dot(sub(prev!.dp, prev!.p1), n) >= 0 ? 1 : -1;
           dp = add(prev!.dp, mul(n, (side * off) / nl));
         }
-        return { id: -1, type: 'dim', layer: ed.d.currentLayer, color: ed.d.currentColor, p1: from, p2: p, dp, angle: prev!.angle, h: ed.d.dimHeight };
+        return { id: -1, type: 'dim', layer: ed.d.currentLayer, color: ed.d.currentColor, p1: from, p2: p, dp, angle: prev!.angle, h: ed.d.dimH, style: ed.d.currentDimStyle };
       };
       const p = await ed.getPoint('다음 치수보조선 원점 지정 (Enter 끝)', from, q => [mk(q)]);
       if (!isPt(p)) return;
@@ -638,7 +639,7 @@ const LEADER: Cmd = async ed => {
   }
   if (pts.length < 2) return;
   const text = await ed.getString('주석 문자 입력');
-  const h = ed.d.dimHeight;
+  const h = ed.d.dimH;
   const last = pts[pts.length - 1], prevP = pts[pts.length - 2];
   const right = last.x >= prevP.x;
   const ents: Entity[] = [G({ type: 'poly', pts, bulges: pts.map(() => 0), closed: false, color: 0 }), arrow(pts[0], angleOf(pts[0], pts[1]), h * 1.2)];

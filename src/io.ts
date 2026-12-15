@@ -1,4 +1,5 @@
 // File import (DWG/DXF via LibreDWG WASM) and DXF export (AutoCAD R12 ASCII).
+import { LINETYPES, LT_NAMES } from './styles';
 import { Drawing, BYLAYER, type Entity, type Pt, type Block } from './model';
 import { TAU, normAng, polar, dimGeometry, ellipsePoints, insertMatrix, transformEnt, apply } from './geom';
 import { Dwg_File_Type, LibreDwg } from '@mlightcad/libredwg-web';
@@ -78,16 +79,20 @@ function splinePoints(e: Any): Pt[] {
   return out;
 }
 
-function textEnt(base: { layer: string; color: number }, t: Any): Entity | null {
+function textEnt(base: { layer: string; color: number; lt?: string }, t: Any): Entity | null {
   if (!t || typeof t.text !== 'string') return null;
   const h = t.textHeight || 2.5;
   const align = (t.halign === 1 || t.halign === 4 ? 1 : t.halign === 2 ? 2 : 0) as 0 | 1 | 2;
   const p = align && t.endPoint && (t.endPoint.x || t.endPoint.y) ? P(t.endPoint) : P(t.startPoint);
-  return { id: 0, ...base, type: 'text', p, h, rot: t.rotation || 0, text: cleanText(t.text), align };
+  const te: Entity = { id: 0, ...base, type: 'text', p, h, rot: t.rotation || 0, text: cleanText(t.text), align };
+  if (t.styleName && String(t.styleName).toUpperCase() !== 'STANDARD') te.style = String(t.styleName);
+  return te;
 }
 
 function convertEnt(e: Any, rep: ImportReport): Entity[] {
-  const base = { layer: e.layer || '0', color: e.colorIndex ?? BYLAYER };
+  const ltIn = typeof e.lineType === 'string' ? e.lineType.toUpperCase() : '';
+  const base: { layer: string; color: number; lt?: string } = { layer: e.layer || '0', color: e.colorIndex ?? BYLAYER };
+  if (ltIn && ltIn !== 'BYLAYER') base.lt = ltIn;
   const flipZ = e.extrusionDirection && e.extrusionDirection.z < 0;
   const fx = (p: Pt): Pt => (flipZ ? { x: -p.x, y: p.y } : p);
   const skip = () => { rep.skipped[e.type] = (rep.skipped[e.type] || 0) + 1; return []; };
@@ -222,6 +227,12 @@ export function fromDatabase(db: Any): Drawing {
     d.layers.push({ name: l.name, color: Math.abs(l.colorIndex ?? 7) || 7, on: !l.off && !l.frozen && (l.colorIndex ?? 1) >= 0, locked: !!l.locked, linetype: (l.lineType || 'CONTINUOUS').toUpperCase() });
   }
   if (!d.layer('0')) d.layers.unshift({ name: '0', color: 7, on: true, locked: false, linetype: 'CONTINUOUS' });
+  for (const st of db.tables?.STYLE?.entries || []) {
+    if (!st.name || /^standard$/i.test(st.name)) continue;
+    const ob = st.obliqueAngle || 0;
+    d.textStyles.push({ name: st.name, font: /batang|myungjo|serif/i.test(st.font || '') ? 'batang' : /romans|simplex|txt|mono/i.test(st.font || '') ? 'mono' : '',
+      height: st.fixedTextHeight || 0, width: st.widthFactor || 1, oblique: Math.abs(ob) > 2 * Math.PI ? ob : (ob * 180) / Math.PI });
+  }
   for (const b of db.tables?.BLOCK_RECORD?.entries || []) {
     if (/^\*(Model|Paper)_Space/i.test(b.name)) continue;
     const blk: Block = { name: b.name, base: P(b.basePoint), ents: [] };
@@ -285,7 +296,12 @@ const numStr = (v: number) => {
 const deg = (r: number) => (normAng(r) * 180) / Math.PI;
 
 function writeEnt(w: W, d: Drawing, e: Entity) {
-  const common = () => { w.g(8, safeName(e.layer)); if (e.color !== BYLAYER) w.g(62, e.color); };
+  const common = () => {
+    w.g(8, safeName(e.layer));
+    const lt = (e.lt ?? 'BYLAYER').toUpperCase();
+    if (lt !== 'BYLAYER' && (lt === 'BYBLOCK' || LINETYPES[lt])) w.g(6, lt);
+    if (e.color !== BYLAYER) w.g(62, e.color);
+  };
   switch (e.type) {
     case 'line': w.g(0, 'LINE'); common(); w.pt(e.p1); w.pt(e.p2, 11); break;
     case 'circle': w.g(0, 'CIRCLE'); common(); w.pt(e.c); w.g(40, e.r); break;
@@ -301,6 +317,12 @@ function writeEnt(w: W, d: Drawing, e: Entity) {
     case 'text':
       w.g(0, 'TEXT'); common(); w.pt(e.p); w.g(40, e.h); w.g(1, dxfStr(e.text));
       if (e.rot) w.g(50, deg(e.rot));
+      if (e.style && !/^standard$/i.test(e.style)) {
+        const ts = d.textStyle(e.style);
+        w.g(7, safeName(ts.name));
+        if (ts.width !== 1) w.g(41, ts.width);
+        if (ts.oblique) w.g(51, ts.oblique);
+      }
       if (e.align) { w.g(72, e.align); w.pt(e.p, 11); }
       break;
     case 'insert':
@@ -335,10 +357,10 @@ function writeEnt(w: W, d: Drawing, e: Entity) {
     }
     case 'dim': {
       // exploded dimension: lines, solid arrowheads, text
-      const g = dimGeometry(e);
-      for (const l of g.lines) writeEnt(w, d, { ...e, type: 'line', p1: l[0], p2: l[1] });
+      const g = dimGeometry(e, d.dimStyle(e.style));
+      for (const l of g.lines) writeEnt(w, d, { ...e, type: 'line', p1: l[0], p2: l[1], lt: undefined });
       for (const a of g.arrows) { w.g(0, 'SOLID'); common(); w.pt(a[0]); w.pt(a[1], 11); w.pt(a[2], 12); w.pt(a[2], 13); }
-      writeEnt(w, d, { ...e, type: 'text', p: g.textPos, h: e.h, rot: g.rot, text: g.text, align: 1 });
+      writeEnt(w, d, { ...e, type: 'text', p: g.textPos, h: g.h, rot: g.rot, text: g.text, align: 1, style: undefined, lt: undefined });
       break;
     }
     case 'fill':
@@ -358,19 +380,30 @@ export function exportDxf(d: Drawing): string {
   w.g(9, '$ACADVER'); w.g(1, 'AC1009');
   w.g(9, '$INSUNITS'); w.g(70, 4);
   w.g(9, '$CLAYER'); w.g(8, safeName(d.currentLayer));
+  w.g(9, '$LTSCALE'); w.g(40, d.ltscale);
   w.g(0, 'ENDSEC');
   // TABLES
   w.g(0, 'SECTION'); w.g(2, 'TABLES');
-  w.g(0, 'TABLE'); w.g(2, 'LTYPE'); w.g(70, 1);
-  w.g(0, 'LTYPE'); w.g(2, 'CONTINUOUS'); w.g(70, 0); w.g(3, 'Solid line'); w.g(72, 65); w.g(73, 0); w.g(40, 0);
+  w.g(0, 'TABLE'); w.g(2, 'LTYPE'); w.g(70, LT_NAMES.length);
+  for (const name of LT_NAMES) {
+    const lt = LINETYPES[name];
+    w.g(0, 'LTYPE'); w.g(2, name); w.g(70, 0); w.g(3, name === 'CONTINUOUS' ? 'Solid line' : name); w.g(72, 65); w.g(73, lt.pat.length);
+    w.g(40, lt.pat.reduce((a, b) => a + Math.abs(b), 0));
+    for (const v of lt.pat) w.g(49, v);
+  }
   w.g(0, 'ENDTAB');
   w.g(0, 'TABLE'); w.g(2, 'LAYER'); w.g(70, d.layers.length);
   for (const l of d.layers) {
-    w.g(0, 'LAYER'); w.g(2, safeName(l.name)); w.g(70, l.locked ? 4 : 0); w.g(62, l.on ? l.color : -l.color); w.g(6, 'CONTINUOUS');
+    w.g(0, 'LAYER'); w.g(2, safeName(l.name)); w.g(70, l.locked ? 4 : 0); w.g(62, l.on ? l.color : -l.color); w.g(6, LINETYPES[(l.linetype || '').toUpperCase()] ? l.linetype.toUpperCase() : 'CONTINUOUS');
   }
   w.g(0, 'ENDTAB');
-  w.g(0, 'TABLE'); w.g(2, 'STYLE'); w.g(70, 1);
+  const tstyles = d.textStyles.filter(t => !/^standard$/i.test(t.name));
+  w.g(0, 'TABLE'); w.g(2, 'STYLE'); w.g(70, 1 + tstyles.length);
   w.g(0, 'STYLE'); w.g(2, 'STANDARD'); w.g(70, 0); w.g(40, 0); w.g(41, 1); w.g(50, 0); w.g(71, 0); w.g(42, 2.5); w.g(3, 'txt'); w.g(4, '');
+  for (const t of tstyles) {
+    w.g(0, 'STYLE'); w.g(2, safeName(t.name)); w.g(70, 0); w.g(40, t.height || 0); w.g(41, t.width || 1); w.g(50, t.oblique || 0); w.g(71, 0); w.g(42, t.height || 2.5);
+    w.g(3, t.font === 'mono' ? 'romans' : 'txt'); w.g(4, '');
+  }
   w.g(0, 'ENDTAB');
   w.g(0, 'ENDSEC');
   // BLOCKS (only blocks that are referenced)

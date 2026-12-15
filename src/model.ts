@@ -1,4 +1,5 @@
 // EZCAD drawing model: entities, layers, blocks, and the document that holds them.
+import { DEFAULT_TEXTSTYLE, DEFAULT_DIMSTYLE, type TextStyle, type DimStyle } from './styles';
 
 export interface Pt { x: number; y: number }
 
@@ -11,6 +12,8 @@ interface Base {
   id: number;
   layer: string;
   color: Aci;
+  /** Linetype name; undefined = ByLayer. */
+  lt?: string;
 }
 
 export interface LineEnt extends Base { type: 'line'; p1: Pt; p2: Pt }
@@ -23,6 +26,8 @@ export interface TextEnt extends Base {
   type: 'text'; p: Pt; h: number; rot: number; text: string;
   /** Marks generated text, e.g. 'wireno' for wire number labels. */
   role?: string;
+  /** Text style name (default Standard). */
+  style?: string;
   /** 0 left, 1 center, 2 right (horizontal alignment). */
   align: 0 | 1 | 2;
 }
@@ -40,6 +45,8 @@ export interface DimEnt extends Base {
   /** Dimension line direction angle in radians (0 = horizontal, PI/2 = vertical); null = aligned. */
   angle: number | null;
   h: number; text?: string;
+  /** Dimension style name; geometry follows the style when set. */
+  style?: string;
 }
 /** Filled triangle/quad (SOLID) or hatch boundary rendered as fill. */
 export interface FillEnt extends Base { type: 'fill'; loops: Pt[][] }
@@ -87,6 +94,30 @@ export class Drawing {
   currentColor: Aci = BYLAYER;
   textHeight = 2.5;
   dimHeight = 2.5;
+  /** Global linetype scale (LTSCALE). */
+  ltscale = 1;
+  /** Linetype for new objects: BYLAYER, BYBLOCK or a name. */
+  currentLt = 'BYLAYER';
+  textStyles: TextStyle[] = [{ ...DEFAULT_TEXTSTYLE }];
+  currentTextStyle = 'Standard';
+  dimStyles: DimStyle[] = [{ ...DEFAULT_DIMSTYLE }];
+  currentDimStyle = 'ISO-25';
+
+  textStyle(name?: string): TextStyle {
+    return this.textStyles.find(s => s.name.toUpperCase() === (name ?? 'Standard').toUpperCase()) ?? this.textStyles[0];
+  }
+  /** Text height for new dimensions/leaders from the current dimension style. */
+  get dimH(): number { const s = this.dimStyle(this.currentDimStyle); return s ? s.txt * s.scale : this.dimHeight; }
+  dimStyle(name?: string): DimStyle | undefined {
+    return name ? this.dimStyles.find(s => s.name.toUpperCase() === name.toUpperCase()) : undefined;
+  }
+  /** Resolve an entity's linetype to a dash pattern name (ByLayer / ByBlock resolved). */
+  ltOf(e: Entity, parentLt = 'CONTINUOUS'): string {
+    const lt = (e.lt ?? 'BYLAYER').toUpperCase();
+    if (lt === 'BYLAYER') return (this.layer(e.layer)?.linetype ?? 'CONTINUOUS').toUpperCase();
+    if (lt === 'BYBLOCK') return parentLt;
+    return lt;
+  }
   private nextId = 1;
 
   newId(): number { return this.nextId++; }
@@ -134,7 +165,7 @@ export class Drawing {
   undoCount(): number { return this.undoStack.length; }
 
   snapshot(): string {
-    return JSON.stringify({ ents: this.ents, layers: this.layers, blocks: [...this.blocks.values()], cl: this.currentLayer });
+    return JSON.stringify({ ents: this.ents, layers: this.layers, blocks: [...this.blocks.values()], cl: this.currentLayer, ts: this.textStyles, ds: this.dimStyles, lts: this.ltscale });
   }
 
   restore(s: string) {
@@ -143,6 +174,9 @@ export class Drawing {
     this.layers = o.layers;
     this.blocks = new Map((o.blocks as Block[]).map(b => [b.name, b]));
     this.currentLayer = o.cl;
+    if (o.ts) this.textStyles = o.ts;
+    if (o.ds) this.dimStyles = o.ds;
+    if (o.lts) this.ltscale = o.lts;
     this.nextId = Math.max(0, ...this.ents.map(e => e.id)) + 1;
   }
 

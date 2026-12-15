@@ -6,9 +6,10 @@ import {
   transformEnt, type Mat, entIntersections, rayHits, lineLine, arcSweep, insertMatrix, pt, fmtNum, mid,
 } from './geom';
 
-type Cmd = (ed: Editor) => Promise<void>;
+export type Cmd = (ed: Editor) => Promise<void>;
 
-const base = (ed: Editor) => ({ layer: ed.d.currentLayer, color: ed.d.currentColor });
+const base = (ed: Editor) => ({ layer: ed.d.currentLayer, color: ed.d.currentColor, ...(ed.d.currentLt !== 'BYLAYER' ? { lt: ed.d.currentLt } : {}) });
+const tstyle = (ed: Editor) => (/^standard$/i.test(ed.d.currentTextStyle) ? {} : { style: ed.d.currentTextStyle });
 const ghost = (e: Partial<Entity> & { type: Entity['type'] }) => ({ id: -1, layer: '0', color: 7, ...e }) as Entity;
 
 // ---------------- draw ----------------
@@ -204,9 +205,10 @@ const POLYGON: Cmd = async ed => {
 const TEXT: Cmd = async ed => {
   const p = await ed.getPoint('문자의 시작점 지정');
   if (!p || typeof p === 'string') return;
-  const h = await ed.getNumber('높이 지정', ed.d.textHeight, p);
+  const fixed = ed.d.textStyle(ed.d.currentTextStyle).height;
+  const h = fixed > 0 ? fixed : await ed.getNumber('높이 지정', ed.d.textHeight, p);
   if (!h) return;
-  ed.d.textHeight = h;
+  if (!fixed) ed.d.textHeight = h;
   const rot = await ed.getNumber('회전 각도 지정', 0);
   let y = 0;
   for (;;) {
@@ -214,7 +216,7 @@ const TEXT: Cmd = async ed => {
     if (!t) break;
     ed.d.checkpoint();
     const at = polar(p, y, ((rot ?? 0) * Math.PI) / 180 - Math.PI / 2);
-    ed.d.add({ type: 'text', ...base(ed), p: at, h, rot: ((rot ?? 0) * Math.PI) / 180, text: t, align: 0 });
+    ed.d.add({ type: 'text', ...base(ed), ...tstyle(ed), p: at, h, rot: ((rot ?? 0) * Math.PI) / 180, text: t, align: 0 });
     y += h * 1.6;
     ed.modified();
   }
@@ -243,7 +245,7 @@ function dimCmd(kind: 'linear' | 'aligned'): Cmd {
         const minX = Math.min(a.x, b.x), maxX = Math.max(a.x, b.x);
         angle = p.x > minX && p.x < maxX ? 0 : (p.y > Math.min(a.y, b.y) && p.y < Math.max(a.y, b.y) ? Math.PI / 2 : (Math.abs(p.y - (a.y + b.y) / 2) > Math.abs(p.x - (a.x + b.x) / 2) ? 0 : Math.PI / 2));
       }
-      return { type: 'dim', id: -1, layer: ed.d.currentLayer, color: ed.d.currentColor, p1: a, p2: b, dp: p, angle, h: ed.d.dimHeight };
+      return { type: 'dim', id: -1, layer: ed.d.currentLayer, color: ed.d.currentColor, p1: a, p2: b, dp: p, angle, h: ed.d.dimH, style: ed.d.currentDimStyle };
     };
     const p = await ed.getPoint('치수선 위치 지정', undefined, q => [mk(q)]);
     if (!p || typeof p === 'string') return;

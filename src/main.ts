@@ -1,3 +1,4 @@
+import { registerStyleCommands, ltOptions } from './stylecmds';
 import { Editor } from './editor';
 import { COMMANDS, findCommand, runCommand, registerCommand, type CmdDef } from './commands';
 import { icon } from './icons';
@@ -372,7 +373,7 @@ function layerPanel(): HTMLElement {
   const grp = document.createElement('div');
   grp.className = 'rlayer';
   grp.innerHTML = `<button class="rbtn big" data-cmd="LAYER" title="도면층 관리 (LA)">${icon('LAYER')}<span>도면층</span></button>
-      <div class="rcol"><select id="layersel" title="현재 도면층"></select><select id="colorsel" title="현재 색상"></select></div>`;
+      <div class="rcol"><select id="layersel" title="현재 도면층"></select><select id="colorsel" title="현재 색상"></select><select id="ltsel" title="현재 선종류 (LINETYPE)"></select></div>`;
   grp.querySelector<HTMLButtonElement>('[data-cmd=LAYER]')!.onclick = () => toggleLayerPanel();
   const cs = grp.querySelector<HTMLSelectElement>('#colorsel')!;
   cs.innerHTML = `<option value="256">ByLayer</option>` + [1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => `<option value="${i}">■ ${i} ${ACI_NAMES[i]}</option>`).join('');
@@ -383,6 +384,15 @@ function layerPanel(): HTMLElement {
       for (const e of ed.d.ents) if (ed.ov.selection.has(e.id)) e.color = c;
       ed.modified(); ed.redraw();
     } else ed.d.currentColor = c;
+  };
+  const ls = grp.querySelector<HTMLSelectElement>('#ltsel')!;
+  ls.onchange = () => {
+    if (ed.ov.selection.size) {
+      ed.d.checkpoint();
+      for (const e of ed.d.ents) if (ed.ov.selection.has(e.id)) { if (ls.value === 'BYLAYER') delete e.lt; else e.lt = ls.value; }
+      ed.modified(); ed.redraw();
+    } else ed.d.currentLt = ls.value;
+    refreshLayerUi();
   };
   grp.querySelector<HTMLSelectElement>('#layersel')!.onchange = ev => {
     const v = (ev.target as HTMLSelectElement).value;
@@ -477,13 +487,15 @@ function refreshLayerUi() {
   }
   const cs = document.querySelector<HTMLSelectElement>('#colorsel');
   if (cs && document.activeElement !== cs) cs.value = String(ed.d.currentColor === BYLAYER ? 256 : ed.d.currentColor);
+  const lsel = document.querySelector<HTMLSelectElement>('#ltsel');
+  if (lsel && document.activeElement !== lsel) lsel.innerHTML = ltOptions(ed.d.currentLt);
   const tb = document.querySelector('#layertable tbody');
   if (!tb || $('#layerpanel').classList.contains('hidden')) return;
   tb.innerHTML = '';
   for (const l of ed.d.layers) {
     const tr = document.createElement('tr');
     if (l.name === ed.d.currentLayer) tr.className = 'cur';
-    tr.innerHTML = `<td>${l.name === ed.d.currentLayer ? '✔' : ''}</td><td></td><td>${l.on ? '💡' : '⚫'}</td><td>${l.locked ? '🔒' : '🔓'}</td><td><span class="swatch" style="background:${aciToCss(l.color)}"></span> ${l.color}</td>`;
+    tr.innerHTML = `<td>${l.name === ed.d.currentLayer ? '✔' : ''}</td><td></td><td>${l.on ? '💡' : '⚫'}</td><td>${l.locked ? '🔒' : '🔓'}</td><td><span class="swatch" style="background:${aciToCss(l.color)}"></span> ${l.color}</td><td><select class="ltcell">${ltOptions(l.linetype || 'CONTINUOUS', false)}</select></td>`;
     tr.children[1].textContent = l.name;
     const tds = tr.children;
     (tds[0] as HTMLElement).onclick = (tds[1] as HTMLElement).ondblclick = () => { ed.d.currentLayer = l.name; refreshLayerUi(); };
@@ -494,6 +506,8 @@ function refreshLayerUi() {
       const c = parseInt(r.value);
       if (r.btn === 0 && c >= 1 && c <= 255) { ed.d.checkpoint(); l.color = c; ed.modified(); ed.redraw(); }
     };
+    const lsc = tr.querySelector<HTMLSelectElement>('.ltcell')!;
+    lsc.onchange = () => { ed.d.checkpoint(); l.linetype = lsc.value; ed.modified(); ed.redraw(); };
     tb.appendChild(tr);
   }
 }
@@ -784,6 +798,7 @@ $('#verstatus').textContent = `EZCAD v${VERSION}${isTauri ? '' : ' (웹 미리�
 applyLayout();
 registerClipboardCommands();
 registerMoreCommands();
+registerStyleCommands(() => { refreshLayerUi(); props?.refresh(); });
 registerElectricalCommands(() => toggleSymPanel(true));
 initShortcuts();
 docs.push(newDoc());

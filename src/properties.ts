@@ -1,6 +1,7 @@
 // Properties palette (PROPERTIES, Ctrl+1) and grip editing, as in AutoCAD.
 import type { Editor } from './editor';
-import { BYLAYER, type Entity, type Pt } from './model';
+import { BYLAYER, type Entity, type Pt, type Drawing } from './model';
+import { LT_NAMES } from './styles';
 import { ACI_NAMES } from './aci';
 import { dist, angleOf, normAng, TAU, arcSweep, fmtNum, polySegs, arcPoints, matTranslate, matRotate, matScale, matMirror, transformEnt, type Mat } from './geom';
 import { gripPoints } from './view';
@@ -10,7 +11,7 @@ const deg = (r: number) => (normAng(r) * 180) / Math.PI;
 const rad = (d: number) => (d * Math.PI) / 180;
 const KIND: Record<string, string> = { line: '선', circle: '원', arc: '호', poly: '폴리선', text: '문자', insert: '블록 참조', point: '점', ellipse: '타원', dim: '치수', fill: '채우기' };
 
-interface Row { label: string; get: (e: Entity) => string; set?: (e: Entity, v: string) => void; kind?: 'text' | 'layer' | 'color' | 'bool'; }
+interface Row { label: string; get: (e: Entity) => string; set?: (e: Entity, v: string) => void; kind?: 'text' | 'layer' | 'color' | 'bool' | 'choice'; options?: (d: Drawing) => [string, string][]; }
 
 const num = (v: string) => { const n = parseFloat(v); if (!isFinite(n)) throw new Error('숫자를 입력하세요'); return n; };
 const f = (v: number) => fmtNum(v, 4);
@@ -31,6 +32,8 @@ function polyMetrics(e: Entity & { type: 'poly' }) {
 const GENERAL: Row[] = [
   { label: '도면층', kind: 'layer', get: e => e.layer, set: (e, v) => { e.layer = v; } },
   { label: '색상', kind: 'color', get: e => String(e.color), set: (e, v) => { e.color = parseInt(v); } },
+  { label: '선종류', kind: 'choice', get: e => (e.lt ?? 'BYLAYER').toUpperCase(), set: (e, v) => { if (v === 'BYLAYER') delete e.lt; else e.lt = v; },
+    options: () => [['BYLAYER', 'ByLayer'], ['BYBLOCK', 'ByBlock'], ...LT_NAMES.map(n => [n, n === 'CONTINUOUS' ? 'Continuous' : n] as [string, string])] },
 ];
 
 function geometryRows(type: string): Row[] {
@@ -66,6 +69,8 @@ function geometryRows(type: string): Row[] {
       { label: '면적', get: e => ((e as any).closed ? f(polyMetrics(e as any).A) : '-') },
     ];
     case 'text': return [
+      { label: '문자 스타일', kind: 'choice', get: e => (e as any).style ?? 'Standard', set: (e, v) => { (e as any).style = /^standard$/i.test(v) ? undefined : v; },
+        options: d => d.textStyles.map(t => [t.name, t.name]) },
       { label: '내용', kind: 'text', get: e => (e as any).text, set: (e, v) => { (e as any).text = v; } },
       { label: '높이', get: e => f((e as any).h), set: (e, v) => { (e as any).h = Math.abs(num(v)); } },
       { label: '회전', get: e => fmtNum(deg((e as any).rot), 2), set: (e, v) => { (e as any).rot = rad(num(v)); } },
@@ -92,6 +97,8 @@ function geometryRows(type: string): Row[] {
       { label: '단축 비율', get: e => f((e as any).ratio), set: (e, v) => { (e as any).ratio = Math.min(1, Math.abs(num(v))); } },
     ];
     case 'dim': return [
+      { label: '치수 스타일', kind: 'choice', get: e => (e as any).style ?? '', set: (e, v) => { (e as any).style = v || undefined; },
+        options: d => [['', '(없음: 문자 높이 사용)'], ...d.dimStyles.map(t => [t.name, t.name] as [string, string])] },
       { label: '측정값', get: e => { const d = e as any; return f(d.angle === null ? dist(d.p1, d.p2) : Math.abs((d.p2.x - d.p1.x) * Math.cos(d.angle) + (d.p2.y - d.p1.y) * Math.sin(d.angle))); } },
       { label: '문자 재지정', kind: 'text', get: e => (e as any).text ?? '', set: (e, v) => { (e as any).text = v || undefined; } },
       { label: '문자 높이', get: e => f((e as any).h), set: (e, v) => { (e as any).h = Math.abs(num(v)); } },
@@ -128,7 +135,7 @@ export class PropertiesPalette {
     if (!sel.length) {
       const p = document.createElement('div');
       p.className = 'propnote';
-      p.innerHTML = `현재 도면층: <b>${d.currentLayer}</b><br/>문자 높이: ${d.textHeight}, 치수 문자: ${d.dimHeight}<br/><br/>객체를 선택하면 특성을 보고 바로 바꿀 수 있습니다.`;
+      p.innerHTML = `현재 도면층: <b>${d.currentLayer}</b><br/>선종류: ${d.currentLt} (LTSCALE ${d.ltscale})<br/>문자 스타일: ${d.currentTextStyle}, 치수 스타일: ${d.currentDimStyle}<br/><br/>객체를 선택하면 특성을 보고 바로 바꿀 수 있습니다.`;
       this.el.appendChild(p);
       return;
     }
@@ -152,6 +159,12 @@ export class PropertiesPalette {
         s.innerHTML = (same ? '' : '<option value="">*다양함*</option>') + `<option value="${BYLAYER}">ByLayer</option><option value="0">ByBlock</option>` + Array.from({ length: 9 }, (_, i) => `<option value="${i + 1}">${i + 1} ${ACI_NAMES[i + 1] ?? ''}</option>`).join('');
         if (same && !s.querySelector(`option[value="${v}"]`)) s.insertAdjacentHTML('beforeend', `<option value="${v}">${v}</option>`);
         s.value = v; input = s;
+      } else if (r.kind === 'choice') {
+        const s = document.createElement('select');
+        const opts = r.options!(d);
+        s.innerHTML = (same ? '' : '<option value="\u0000">*다양함*</option>') + opts.map(([val, lab]) => `<option value="${val}">${lab}</option>`).join('');
+        if (same && !opts.some(o => o[0] === v)) s.insertAdjacentHTML('beforeend', `<option value="${v}">${v}</option>`);
+        s.value = same ? v : '\u0000'; input = s;
       } else if (r.kind === 'bool') {
         const c = document.createElement('input'); c.type = 'checkbox'; c.checked = v === '1'; input = c;
       } else {
@@ -165,6 +178,7 @@ export class PropertiesPalette {
         const commit = () => {
           const val = input instanceof HTMLInputElement && input.type === 'checkbox' ? (input.checked ? '1' : '') : input.value;
           if ((r.kind === 'layer' || r.kind === 'color') && val === '') return;
+          if (r.kind === 'choice' && val === '\u0000') return;
           if (input instanceof HTMLInputElement && input.type !== 'checkbox' && !same && val === '') return;
           try {
             d.checkpoint();

@@ -199,7 +199,7 @@ export function entPaths(d: Drawing, e: Entity, depth = 0): Pt[][] {
     }
     case 'point': return [[e.p]];
     case 'ellipse': return [ellipsePoints(e.c, e.major, e.ratio, e.t1, e.t2)];
-    case 'dim': return dimGeometry(e).lines;
+    case 'dim': return dimGeometry(e, d.dimStyle(e.style)).lines;
     case 'fill': return e.loops.map(l => [...l, l[0]]);
   }
 }
@@ -400,21 +400,23 @@ export function fmtNum(v: number, prec = 2): string {
 }
 
 /** Lines (extension + dimension line), arrowhead triangles and text placement. */
-export function dimGeometry(e: DimEnt) {
+export function dimGeometry(e: DimEnt, st?: { txt: number; asz: number; exo: number; exe: number; gap: number; dec: number; scale: number; post: string }) {
   const dir = e.angle ?? angleOf(e.p1, e.p2);
   const u = pt(Math.cos(dir), Math.sin(dir));
   const n = pt(-u.y, u.x);
   const q1 = add(e.p1, mul(n, dot(sub(e.dp, e.p1), n)));
   const q2 = add(e.p2, mul(n, dot(sub(e.dp, e.p2), n)));
-  const h = e.h;
+  const k = st ? st.scale : 1;
+  const h = st ? st.txt * k : e.h;
+  const exo = st ? st.exo * k : h * 0.25, exe = st ? st.exe * k : h * 0.5;
   const ext = (p: Pt, q: Pt): Pt[] => {
     const v = sub(q, p), l = len(v);
     if (l < EPS) return [p, q];
     const vu = mul(v, 1 / l);
-    return [add(p, mul(vu, h * 0.25)), add(q, mul(vu, h * 0.5))];
+    return [add(p, mul(vu, exo)), add(q, mul(vu, exe))];
   };
   const lines: Pt[][] = [ext(e.p1, q1), ext(e.p2, q2), [q1, q2]];
-  const a = h * 0.8, w = h * 0.18;
+  const a = st ? st.asz * k : h * 0.8, w = a * 0.225;
   const dl = dist(q1, q2);
   const du = dl > EPS ? mul(sub(q2, q1), 1 / dl) : u;
   const dn = pt(-du.y, du.x);
@@ -424,7 +426,8 @@ export function dimGeometry(e: DimEnt) {
   if (rot > Math.PI / 2 + 1e-6 || rot <= -Math.PI / 2 + 1e-6) rot += Math.PI;
   rot = Math.atan2(Math.sin(rot), Math.cos(rot));
   const up = pt(-Math.sin(rot), Math.cos(rot));
-  const textPos = add(mid(q1, q2), mul(up, h * 0.4));
-  const text = e.text && e.text !== '<>' ? e.text.replace('<>', fmtNum(dimValue(e))) : fmtNum(dimValue(e));
-  return { lines, arrows, textPos, rot, text, q1, q2 };
+  const textPos = add(mid(q1, q2), mul(up, st ? st.gap * k : h * 0.4));
+  const val = fmtNum(dimValue(e), st ? st.dec : 2) + (st?.post ?? '');
+  const text = e.text && e.text !== '<>' ? e.text.replace('<>', val) : val;
+  return { lines, arrows, textPos, rot, text, q1, q2, h };
 }

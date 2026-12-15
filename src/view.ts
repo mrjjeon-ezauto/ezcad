@@ -1,4 +1,5 @@
 // Canvas viewport: world <-> screen mapping and rendering.
+import { ltPattern, fontCss, type TextStyle } from './styles';
 import { insertAttrTexts } from './electrical';
 import type { Drawing, Entity, Pt } from './model';
 import { aciToCss } from './aci';
@@ -162,10 +163,12 @@ export class View {
     if (close) c.closePath();
   }
 
-  drawEnt(d: Drawing, e: Entity, m: Mat, parentColor: number, mode: string | null, depth = 0) {
+  drawEnt(d: Drawing, e: Entity, m: Mat, parentColor: number, mode: string | null, depth = 0, parentLt = 'CONTINUOUS') {
     const c = this.ctx;
     const aci = d.colorOf(e, parentColor);
     this.style(aciToCss(aci), mode);
+    const ltName = d.ltOf(e, parentLt);
+    if (!mode || mode === 'hover') this.lineDash(ltName, d.ltscale * matScaleFactor(m));
     switch (e.type) {
       case 'line': this.path([e.p1, e.p2], m); c.stroke(); break;
       case 'circle': this.path(arcPoints(e.c, e.r, 0, TAU, this.circleSegs(e.r * matScaleFactor(m))), m, true); c.stroke(); break;
@@ -186,20 +189,22 @@ export class View {
         c.fillRect(s.x - 1.5, s.y - 1.5, 3, 3);
         break;
       }
-      case 'text': this.drawText(e.p, e.h, e.rot, e.text, e.align, m); break;
+      case 'text': this.drawText(e.p, e.h, e.rot, e.text, e.align, m, d.textStyle(e.style)); break;
       case 'insert': {
         const b = d.blocks.get(e.name);
         if (!b || depth > 8) break;
         const mm = matMul(m, insertMatrix(e, b.base));
-        for (const be of b.ents) this.drawEnt(d, be, mm, aci, mode, depth + 1);
+        for (const be of b.ents) this.drawEnt(d, be, mm, aci, mode, depth + 1, ltName);
+        c.setLineDash([]);
         if (e.attrs) for (const t of insertAttrTexts(d, e)) this.drawText(t.p, t.h, 0, t.text, t.align, m);
         break;
       }
       case 'dim': {
-        const g = dimGeometry(e);
+        const g = dimGeometry(e, d.dimStyle(e.style));
+        c.setLineDash([]);
         for (const l of g.lines) { this.path(l, m); c.stroke(); }
         for (const a of g.arrows) { this.path(a, m, true); c.fill(); }
-        this.drawText(g.textPos, e.h, g.rot, g.text, 1, m);
+        this.drawText(g.textPos, g.h, g.rot, g.text, 1, m);
         break;
       }
       case 'fill': {
@@ -214,11 +219,21 @@ export class View {
     }
   }
 
+  /** Apply a linetype dash pattern (drawing units scaled by LTSCALE) to the canvas. */
+  private lineDash(name: string, k: number) {
+    const pat = ltPattern(name);
+    if (!pat.length) return;
+    const px = pat.map(v => Math.max(Math.abs(v) * k * this.scale, v === 0 ? 0.8 : 0));
+    const period = px.reduce((a, b) => a + b, 0);
+    if (period < 4 || period > 1e5) return; // too dense or too sparse: draw solid
+    this.ctx.setLineDash(px);
+  }
+
   private circleSegs(rWorld: number) {
     return Math.min(256, Math.max(24, Math.ceil(rWorld * this.scale / 3)));
   }
 
-  private drawText(p: Pt, h: number, rot: number, text: string, align: 0 | 1 | 2, m: Mat) {
+  private drawText(p: Pt, h: number, rot: number, text: string, align: 0 | 1 | 2, m: Mat, ts?: TextStyle) {
     const c = this.ctx;
     const sp = this.toScreen(apply(m, p));
     const hs = h * matScaleFactor(m) * this.scale;
@@ -233,7 +248,8 @@ export class View {
     c.translate(sp.x, sp.y);
     c.rotate(-(rot + matAngle(m)));
     if (matDet(m) < 0) c.scale(1, -1);
-    c.font = `${hs * 1.3}px "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif`;
+    if (ts && (ts.width !== 1 || ts.oblique)) c.transform(ts.width || 1, 0, -Math.tan((ts.oblique || 0) * Math.PI / 180), 1, 0, 0);
+    c.font = `${hs * 1.3}px ${fontCss(ts?.font ?? '')}`;
     c.textAlign = align === 1 ? 'center' : align === 2 ? 'right' : 'left';
     c.textBaseline = 'alphabetic';
     c.fillText(text, 0, 0);
