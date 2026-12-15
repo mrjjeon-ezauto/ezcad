@@ -6,7 +6,7 @@ import { registerStyleCommands, ltOptions } from './stylecmds';
 import { Editor } from './editor';
 import { COMMANDS, findCommand, runCommand, registerCommand, type CmdDef } from './commands';
 import { icon } from './icons';
-import { renderAppBar, renderTabs as renderRibbonTabs, renderRibbon, renderFloats, resetFloats, highlight, type RibbonHost } from './ribbon';
+import { renderAppBar, renderTabs as renderRibbonTabs, renderRibbon, renderFloats, resetFloats, resetRibbonCustom, highlight, type RibbonHost } from './ribbon';
 import { aciToCss, ACI_NAMES } from './aci';
 import { BYLAYER, Drawing, type ViewportEnt } from './model';
 import { importBytes, exportDxf } from './io';
@@ -982,7 +982,7 @@ for (const id of ['sympanel', 'proppanel', 'layerpanel']) {
   });
   grip.addEventListener('dblclick', () => { delete layout.panelW[id]; panel.style.width = ''; applyLayout(); });
 }
-registerCommand({ name: 'RESETUI', ko: '화면 배치 초기화', aliases: ['UIRESET'], fn: async () => { layout.ribZoom = 1; layout.panelW = {}; ['sympanel', 'proppanel', 'layerpanel'].forEach(i => { (document.getElementById(i) as HTMLElement).style.width = ''; }); resetFloats(ribbonHost); applyLayout(); ed.log('도구모음 크기, 팔레트 폭, 떠 있는 창 배치를 기본값으로 되돌렸습니다.'); } });
+registerCommand({ name: 'RESETUI', ko: '화면 배치 초기화', aliases: ['UIRESET'], fn: async () => { layout.ribZoom = 1; layout.panelW = {}; ['sympanel', 'proppanel', 'layerpanel'].forEach(i => { (document.getElementById(i) as HTMLElement).style.width = ''; }); resetFloats(ribbonHost); resetRibbonCustom(); applyLayout(); ed.log('도구모음 크기, 아이콘 배치, 팔레트 폭, 떠 있는 창 배치를 기본값으로 되돌렸습니다.'); } });
 registerCommand({ name: 'RIBBON', ko: '도구모음 크기', aliases: [], fn: async () => { cycleRibbon(); } });
 registerCommand({ name: 'COMMANDLINE', ko: '명령 기록 접기/펴기', aliases: [], fn: async () => { toggleCmdArea(); } });
 registerCommand({

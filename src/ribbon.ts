@@ -3,6 +3,8 @@
 // so many commands are available while the visible part stays simple.
 import { COMMANDS } from './commands';
 import { icon } from './icons';
+import { showMenu } from './options';
+import { modal } from './dialogs';
 
 export interface Panel {
   title: string;
@@ -125,8 +127,9 @@ const closePopup = () => { popup?.remove(); popup = null; };
 window.addEventListener('mousedown', ev => { if (popup && !popup.contains(ev.target as Node) && !(ev.target as HTMLElement).closest?.('.rmore, .appmenu-btn')) closePopup(); }, true);
 window.addEventListener('keydown', ev => { if (ev.key === 'Escape') closePopup(); }, true);
 
-function bigBtn(name: string, h: RibbonHost): HTMLButtonElement {
+function bigBtn(name: string, h: RibbonHost, key = ''): HTMLButtonElement {
   const b = document.createElement('button');
+  if (key) { b.dataset.panel = key; b.dataset.kind = 'large'; }
   b.className = 'rbtn big';
   b.dataset.cmd = name;
   b.title = tip(name);
@@ -134,8 +137,9 @@ function bigBtn(name: string, h: RibbonHost): HTMLButtonElement {
   b.onclick = () => { closePopup(); h.run(name); };
   return b;
 }
-function smallBtn(name: string, h: RibbonHost): HTMLButtonElement {
+function smallBtn(name: string, h: RibbonHost, key = '', kind: Kind = 'small'): HTMLButtonElement {
   const b = document.createElement('button');
+  if (key) { b.dataset.panel = key; b.dataset.kind = kind; }
   b.className = 'rbtn small';
   b.dataset.cmd = name;
   b.title = tip(name);
@@ -144,14 +148,15 @@ function smallBtn(name: string, h: RibbonHost): HTMLButtonElement {
   return b;
 }
 
-function showPopup(anchor: HTMLElement, items: string[], h: RibbonHost, cls = 'rpopup') {
+function showPopup(anchor: HTMLElement, items: string[], h: RibbonHost, cls = 'rpopup', key = '') {
   closePopup();
   const p = document.createElement('div');
   p.className = cls;
   for (const it of items) {
     if (it === '-') { const s = document.createElement('div'); s.className = 'sep'; p.appendChild(s); continue; }
-    p.appendChild(smallBtn(it, h));
+    p.appendChild(smallBtn(it, h, key, 'more'));
   }
+  if (key) p.dataset.panel = key;
   const r = anchor.getBoundingClientRect();
   p.style.left = `${Math.max(4, Math.min(r.left, window.innerWidth - 230))}px`;
   p.style.top = `${r.bottom + 2}px`;
@@ -182,20 +187,24 @@ export function renderRibbon(h: RibbonHost) {
   closePopup();
   const rib = document.querySelector('#ribbon') as HTMLElement;
   rib.innerHTML = '';
+  applyCustom();
+  ribHost = h;
   const tab = TABS.find(t => t.id === current) ?? TABS[0];
   for (const p of tab.panels) {
     if (floats.some(f => f.tab === tab.id && f.title === p.title)) continue;
+    const key = `${tab.id}|${p.title}`;
     const grp = document.createElement('div');
     grp.className = 'rgroup';
+    grp.dataset.panel = key;
     const body = document.createElement('div');
     body.className = 'rbody';
     if (p.title === '도면층' && !p.large) body.appendChild(h.layerPanel());
-    for (const n of p.large ?? []) if (def(n)) body.appendChild(bigBtn(n, h));
+    for (const n of p.large ?? []) if (def(n)) body.appendChild(bigBtn(n, h, key));
     const small = (p.small ?? []).filter(def);
     for (let i = 0; i < small.length; i += 3) {
       const col = document.createElement('div');
       col.className = 'rcol';
-      for (const n of small.slice(i, i + 3)) col.appendChild(smallBtn(n, h));
+      for (const n of small.slice(i, i + 3)) col.appendChild(smallBtn(n, h, key));
       body.appendChild(col);
     }
     grp.appendChild(body);
@@ -208,7 +217,7 @@ export function renderRibbon(h: RibbonHost) {
       m.className = 'rmore';
       m.textContent = '▾';
       m.title = '명령 더 보기';
-      m.onclick = () => (popup ? closePopup() : showPopup(grp, more, h));
+      m.onclick = () => (popup ? closePopup() : showPopup(grp, more, h, 'rpopup', key));
       t.appendChild(m);
     }
     const tear = document.createElement('button');
@@ -258,7 +267,9 @@ export function renderFloats(h: RibbonHost) {
     btn('✕', '리본으로 되돌리기', () => { floats = floats.filter(x => x !== f); });
     const body = document.createElement('div');
     body.className = 'fbody';
-    for (const n of [...(p.large ?? []), ...(p.small ?? []), ...(p.more ?? [])]) if (def(n)) body.appendChild(smallBtn(n, h));
+    const key = `${tab.id}|${p.title}`;
+    el.dataset.panel = key;
+    for (const k of KINDS) for (const n of p[k] ?? []) if (def(n)) body.appendChild(smallBtn(n, h, key, k));
     el.append(head, body);
     if (f.mode === 'float' || !docks[f.mode]) {
       el.style.left = `${Math.max(0, Math.min(f.x, window.innerWidth - 80))}px`;
@@ -329,3 +340,171 @@ export function highlight(h: RibbonHost) {
   const a = h.active();
   document.querySelectorAll<HTMLElement>('.rbtn').forEach(b => b.classList.toggle('active', b.dataset.cmd === a));
 }
+
+
+// ---------------- user arrangement of icons (simple CUI) ----------------
+type Kind = 'large' | 'small' | 'more';
+const KINDS: Kind[] = ['large', 'small', 'more'];
+type Lists = Record<Kind, string[]>;
+const CUSTOM_KEY = 'ezcad.ribcustom';
+let custom: Record<string, Lists> = (() => { try { return JSON.parse(localStorage.getItem(CUSTOM_KEY) || '{}') ?? {}; } catch { return {}; } })();
+const defaults = new Map<string, Lists>();
+let ribHost: RibbonHost | null = null;
+const lists = (p: Panel): Lists => ({ large: [...(p.large ?? [])], small: [...(p.small ?? [])], more: [...(p.more ?? [])] });
+function panelOf(key: string): Panel | undefined {
+  const [tab, title] = key.split('|');
+  return TABS.find(t => t.id === tab)?.panels.find(p => p.title === title);
+}
+/** Apply saved arrangements on top of the built-in panels (keeps a copy of the defaults for reset). */
+function applyCustom() {
+  for (const t of TABS) for (const p of t.panels) {
+    const key = `${t.id}|${p.title}`;
+    if (!defaults.has(key) || !custom[key]) defaults.set(key, lists(p));
+    const c = custom[key];
+    if (c) { p.large = [...c.large]; p.small = [...c.small]; p.more = [...c.more]; }
+  }
+}
+function commitPanel(key: string) {
+  const p = panelOf(key);
+  if (!p) return;
+  custom[key] = lists(p);
+  localStorage.setItem(CUSTOM_KEY, JSON.stringify(custom));
+}
+function rerender() { if (ribHost) { renderRibbon(ribHost); renderFloats(ribHost); } }
+
+/** Move (or with from = null, add) a command into a panel list before `before` (null = end). */
+function placeCmd(cmd: string, from: { key: string; kind: Kind } | null, to: { key: string; kind: Kind }, before: string | null) {
+  const src = from && panelOf(from.key), dst = panelOf(to.key);
+  if (!dst) return;
+  if (src && from) { const l = src[from.kind] ?? []; const i = l.indexOf(cmd); if (i >= 0) l.splice(i, 1); src[from.kind] = l; }
+  const l = dst[to.kind] ?? [];
+  const j = l.indexOf(cmd); if (j >= 0) l.splice(j, 1);
+  const k = before ? l.indexOf(before) : -1;
+  l.splice(k < 0 ? l.length : k, 0, cmd);
+  dst[to.kind] = l;
+  if (from) commitPanel(from.key);
+  commitPanel(to.key);
+  rerender();
+}
+function removeCmd(cmd: string, from: { key: string; kind: Kind }) {
+  const p = panelOf(from.key); if (!p) return;
+  p[from.kind] = (p[from.kind] ?? []).filter(x => x !== cmd);
+  commitPanel(from.key); rerender();
+}
+function resetPanel(key: string) {
+  const p = panelOf(key), d = defaults.get(key);
+  delete custom[key];
+  localStorage.setItem(CUSTOM_KEY, JSON.stringify(custom));
+  if (p && d) { p.large = [...d.large]; p.small = [...d.small]; p.more = [...d.more]; }
+  rerender();
+}
+export function resetRibbonCustom() {
+  for (const key of Object.keys(custom)) { const p = panelOf(key), d = defaults.get(key); if (p && d) { p.large = [...d.large]; p.small = [...d.small]; p.more = [...d.more]; } }
+  custom = {}; localStorage.removeItem(CUSTOM_KEY); rerender();
+}
+
+/** Pick a command to add to a panel. */
+function addCommandDialog(key: string) {
+  const all = [...COMMANDS].sort((a, b) => a.ko.localeCompare(b.ko, 'ko'));
+  const { box, close } = modal(`<h3>명령 추가 - ${key.split('|')[1]}</h3>
+    <input class="cmdfind" placeholder="명령 이름이나 한글 이름으로 찾기 (예: LINE, 선)">
+    <div class="cmdpick"></div>
+    <div class="row"><button data-a="cancel">닫기</button></div>`, 460);
+  const list = box.querySelector('.cmdpick') as HTMLElement;
+  const find = box.querySelector('.cmdfind') as HTMLInputElement;
+  const draw = () => {
+    const q = find.value.trim().toUpperCase();
+    list.innerHTML = '';
+    for (const c of all.filter(c => !q || c.name.includes(q) || c.ko.includes(find.value.trim())).slice(0, 80)) {
+      const b = document.createElement('button');
+      b.className = 'rbtn small';
+      b.innerHTML = icon(c.name) + `<span>${c.ko} <small>${c.name}</small></span>`;
+      b.onclick = () => { placeCmd(c.name, null, { key, kind: 'small' }, null); close(); };
+      list.appendChild(b);
+    }
+  };
+  find.addEventListener('keydown', ev => ev.stopPropagation());
+  find.oninput = draw; draw(); find.focus();
+  (box.querySelector('[data-a=cancel]') as HTMLButtonElement).onclick = () => close();
+}
+
+// right-click on an icon: move / size / remove / add / reset
+window.addEventListener('contextmenu', ev => {
+  const b = (ev.target as HTMLElement).closest?.('.rbtn[data-panel]') as HTMLElement | null;
+  const grp = b ? null : (ev.target as HTMLElement).closest?.('[data-panel]') as HTMLElement | null;
+  if (!b && !grp) return;
+  ev.preventDefault();
+  if (!b) { showMenu(ev.clientX, ev.clientY, [{ label: '명령 추가…', fn: () => addCommandDialog(grp!.dataset.panel!) }, { label: '이 그룹 기본값으로', fn: () => resetPanel(grp!.dataset.panel!) }, { label: '모든 도구모음 기본값으로', fn: resetRibbonCustom }]); return; }
+  closePopup();
+  const key = b.dataset.panel!, kind = b.dataset.kind as Kind, cmd = b.dataset.cmd!;
+  const p = panelOf(key);
+  const l = p?.[kind] ?? [];
+  const i = l.indexOf(cmd);
+  const from = { key, kind };
+  const nb = (d: number) => l[i + d];
+  showMenu(ev.clientX, ev.clientY, [
+    { label: '◀ 앞으로 이동', disabled: i <= 0, fn: () => placeCmd(cmd, from, from, nb(-1)) },
+    { label: '▶ 뒤로 이동', disabled: i < 0 || i >= l.length - 1, fn: () => placeCmd(cmd, from, from, nb(2) ?? null) },
+    '-',
+    { label: '큰 아이콘으로', disabled: kind === 'large', fn: () => placeCmd(cmd, from, { key, kind: 'large' }, null) },
+    { label: '작은 아이콘으로', disabled: kind === 'small', fn: () => placeCmd(cmd, from, { key, kind: 'small' }, null) },
+    { label: '▾ 더 보기 목록으로', disabled: kind === 'more', fn: () => placeCmd(cmd, from, { key, kind: 'more' }, null) },
+    { label: '도구모음에서 빼기', fn: () => removeCmd(cmd, from) },
+    '-',
+    { label: '명령 추가…', fn: () => addCommandDialog(key) },
+    { label: '이 그룹 기본값으로', fn: () => resetPanel(key) },
+    { label: '모든 도구모음 기본값으로', fn: resetRibbonCustom },
+    '-',
+    { label: '끌어서 놓으면 다른 위치·다른 그룹·떠 있는 창으로 옮길 수 있습니다', disabled: true },
+  ]);
+}, true);
+
+// drag an icon to another place (pointer based, works in every webview)
+let suppressClick = false;
+window.addEventListener('click', ev => { if (suppressClick) { ev.stopPropagation(); ev.preventDefault(); suppressClick = false; } }, true);
+window.addEventListener('mousedown', ev => {
+  if (ev.button !== 0) return;
+  const b = (ev.target as HTMLElement).closest?.('.rbtn[data-panel]') as HTMLElement | null;
+  if (!b) return;
+  const x0 = ev.clientX, y0 = ev.clientY;
+  let ghost: HTMLElement | null = null;
+  let mark: HTMLElement | null = null;
+  const target = (e: MouseEvent) => {
+    const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+    const over = el?.closest?.('.rbtn[data-panel]') as HTMLElement | null;
+    const box = (over ?? el?.closest?.('[data-panel]')) as HTMLElement | null;
+    if (!box) return null;
+    const key = box.dataset.panel!;
+    let kind: Kind = (over?.dataset.kind as Kind) ?? (box.classList.contains('rpopup') ? 'more' : 'small');
+    let before: string | null = null;
+    if (over && over !== b) {
+      const r = over.getBoundingClientRect();
+      const after = over.classList.contains('big') ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2;
+      const p = panelOf(key); const l = p?.[kind] ?? [];
+      before = after ? l[l.indexOf(over.dataset.cmd!) + 1] ?? null : over.dataset.cmd!;
+    }
+    return { key, kind, before, over };
+  };
+  const move = (e: MouseEvent) => {
+    if (!ghost && Math.hypot(e.clientX - x0, e.clientY - y0) < 6) return;
+    if (!ghost) {
+      ghost = b.cloneNode(true) as HTMLElement; ghost.classList.add('dragghost'); document.body.appendChild(ghost);
+      mark = document.createElement('div'); mark.className = 'dropmark'; document.body.appendChild(mark);
+      b.classList.add('dragging');
+    }
+    ghost.style.left = `${e.clientX + 8}px`; ghost.style.top = `${e.clientY + 8}px`;
+    const t = target(e);
+    if (t?.over && t.over !== b) { const r = t.over.getBoundingClientRect(); Object.assign(mark!.style, { display: 'block', left: `${r.left - 2}px`, top: `${r.top}px`, height: `${r.height}px` }); }
+    else mark!.style.display = 'none';
+  };
+  const up = (e: MouseEvent) => {
+    window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up, true);
+    if (!ghost) return;
+    ghost.remove(); mark?.remove(); b.classList.remove('dragging');
+    suppressClick = true; setTimeout(() => { suppressClick = false; }, 0);
+    const t = target(e);
+    if (!t) return;
+    placeCmd(b.dataset.cmd!, { key: b.dataset.panel!, kind: b.dataset.kind as Kind }, { key: t.key, kind: t.kind }, t.before);
+  };
+  window.addEventListener('mousemove', move); window.addEventListener('mouseup', up, true);
+}, true);

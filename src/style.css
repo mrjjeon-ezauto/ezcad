@@ -261,3 +261,9 @@ body.rib-hidden #ribbon { height: 0; padding: 0; border: 0; overflow: hidden; }
 .fhead button { font-size: 14px; line-height: 1; }
 .sym.mine.mod { border-color: #b98a2c; }
 .sym.mine.mod::after { content: '변경됨'; color: #e8b33a; }
+.dragghost { position: fixed; z-index: 60; pointer-events: none; opacity: .85; background: #2f4c6e !important; border: 1px solid #4d8ad6 !important; }
+.rbtn.dragging { opacity: .35; }
+.dropmark { position: fixed; z-index: 59; width: 3px; background: #e8b33a; pointer-events: none; display: none; }
+.cmdpick { max-height: 50vh; overflow: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 1px; margin-top: 6px; }
+.cmdpick .rbtn.small { width: 100%; }
+.cmdpick small { color: #8592a0; margin-left: 4px; }
