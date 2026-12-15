@@ -13,6 +13,7 @@
       <div class="brand">EZCAD <span id="ver"></span></div>
       <div id="filebtns"></div>
       <div id="doctitle"></div>
+      <button id="ribtoggle" title="도구모음 크기 (크게 / 작게 / 숨김)">도구모음 ▾</button>
     </header>
     <nav id="ribbon"></nav>
     <div id="doctabs"></div>
@@ -29,8 +30,9 @@
       </aside>
     </main>
     <section id="cmdarea">
+      <div id="cmdsplit" title="드래그해서 명령창 높이 조절, 더블클릭하면 접기/펴기"></div>
       <div id="history"></div>
-      <div id="cmdline"><span id="prompt">명령:</span><input id="cmdinput" autocomplete="off" spellcheck="false" /></div>
+      <div id="cmdline"><span id="prompt">명령:</span><input id="cmdinput" autocomplete="off" spellcheck="false" /><button id="cmdcollapse" title="명령 기록 접기/펴기 (Ctrl+9)">▾</button></div>
     </section>
     <footer id="statusbar">
       <span id="coords">0.0000, 0.0000</span>

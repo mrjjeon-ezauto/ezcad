@@ -630,6 +630,60 @@ window.addEventListener('drop', async ev => {
 
 // ---------------- layout ----------------
 function resize() { ed.view.resize(); ed.redraw(); }
+
+// Screen space: ribbon size (full / compact / hidden) and command area height (drag splitter, collapse).
+type RibMode = 'full' | 'compact' | 'hidden';
+const LAYOUT_KEY = 'ezcad.layout';
+const layout: { rib: RibMode; cmdh: number; cmdCollapsed: boolean; clean?: { rib: RibMode; cmdCollapsed: boolean } } = {
+  rib: 'full', cmdh: 104, cmdCollapsed: false, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}'),
+};
+const RIB_LABEL: Record<RibMode, string> = { full: '도구모음 ▾', compact: '도구모음 ▴', hidden: '도구모음 보이기' };
+function applyLayout() {
+  document.body.classList.toggle('rib-compact', layout.rib === 'compact');
+  document.body.classList.toggle('rib-hidden', layout.rib === 'hidden');
+  document.body.classList.toggle('cmd-collapsed', layout.cmdCollapsed);
+  const h = layout.cmdCollapsed ? 30 : Math.max(48, Math.min(layout.cmdh, Math.round(window.innerHeight * 0.6)));
+  $('#app').style.setProperty('--cmdh', `${h}px`);
+  $('#ribtoggle').textContent = RIB_LABEL[layout.rib];
+  $('#cmdcollapse').textContent = layout.cmdCollapsed ? '▴' : '▾';
+  localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
+  requestAnimationFrame(resize);
+}
+function cycleRibbon() {
+  layout.rib = layout.rib === 'full' ? 'compact' : layout.rib === 'compact' ? 'hidden' : 'full';
+  layout.clean = undefined;
+  applyLayout();
+}
+function toggleCmdArea() { layout.cmdCollapsed = !layout.cmdCollapsed; layout.clean = undefined; applyLayout(); }
+$('#ribtoggle').onclick = () => { cycleRibbon(); canvas.focus(); };
+$('#cmdcollapse').onclick = () => { toggleCmdArea(); canvas.focus(); };
+{
+  const sp = $('#cmdsplit');
+  let drag: { y: number; h: number } | null = null;
+  sp.addEventListener('mousedown', ev => {
+    ev.preventDefault();
+    drag = { y: ev.clientY, h: layout.cmdCollapsed ? 30 : $('#cmdarea').getBoundingClientRect().height };
+    sp.classList.add('drag');
+  });
+  window.addEventListener('mousemove', ev => {
+    if (!drag) return;
+    const h = Math.round(drag.h + (drag.y - ev.clientY));
+    layout.cmdCollapsed = h < 44;
+    if (!layout.cmdCollapsed) layout.cmdh = h;
+    applyLayout();
+  });
+  window.addEventListener('mouseup', () => { if (drag) { drag = null; sp.classList.remove('drag'); canvas.focus(); } });
+  sp.addEventListener('dblclick', () => toggleCmdArea());
+}
+registerCommand({ name: 'RIBBON', ko: '도구모음 크기', aliases: [], fn: async () => { cycleRibbon(); } });
+registerCommand({ name: 'COMMANDLINE', ko: '명령 기록 접기/펴기', aliases: [], fn: async () => { toggleCmdArea(); } });
+registerCommand({
+  name: 'CLEANSCREEN', ko: '화면 넓게', aliases: [], fn: async () => {
+    if (layout.clean) { layout.rib = layout.clean.rib; layout.cmdCollapsed = layout.clean.cmdCollapsed; layout.clean = undefined; }
+    else { layout.clean = { rib: layout.rib, cmdCollapsed: layout.cmdCollapsed }; layout.rib = 'hidden'; layout.cmdCollapsed = true; }
+    applyLayout();
+  },
+});
 window.addEventListener('resize', resize);
 
 // file buttons
@@ -654,15 +708,30 @@ async function autoUpdate() {
     stashDoc();
     for (const doc of [...docs]) if (doc.dirty) { activate(doc); if (!(await save(false))) return; }
     ed.log('업데이트 다운로드 중...');
-    await u.install(p => { $('#verstatus').textContent = `업데이트 다운로드 ${p}%`; });
+    try {
+      await u.install(p => {
+        $('#verstatus').textContent = p >= 100 ? '업데이트 설치 중...' : `업데이트 다운로드 ${p}%`;
+        if (p >= 100) ed.log('다운로드 완료. 설치 후 다시 시작합니다...');
+      });
+    } catch (e) {
+      const msg = String((e as Error)?.message ?? e);
+      ed.log(`업데이트 설치 실패: ${msg}`);
+      $('#verstatus').textContent = `업데이트 실패 (v${VERSION})`;
+      const mac = /Mac/i.test(navigator.platform || navigator.userAgent);
+      const file = mac ? `EZCAD_${u.version}_universal.dmg` : `EZCAD_${u.version}_x64-setup.exe`;
+      const r2 = await dialog('업데이트 실패', `자동 설치에 실패했습니다.\n오류: ${msg}\n\n설치파일을 직접 받아 설치할 수 있습니다.`, ['설치파일 받기', '닫기']);
+      if (r2.btn === 0) openUrl(`https://raw.githubusercontent.com/mrjjeon-ezauto/ezcad-releases/main/releases/v${u.version}/${file}`);
+    }
   } catch (e) {
     console.warn('update check failed', e);
+    ed.log(`업데이트 확인 실패: ${String((e as Error)?.message ?? e)}`);
   }
 }
 
 // ---------------- start ----------------
 $('#ver').textContent = `v${VERSION}`;
 $('#verstatus').textContent = `EZCAD v${VERSION}${isTauri ? '' : ' (웹 미리보기)'}`;
+applyLayout();
 registerClipboardCommands();
 registerElectricalCommands(() => toggleSymPanel(true));
 initShortcuts();

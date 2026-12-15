@@ -23,9 +23,11 @@ export const DEFAULT_KEYS: Record<string, string> = {
   'Ctrl+Shift+V': 'PASTEORIG',
   'Ctrl+W': 'CLOSE',
   'Ctrl+F4': 'CLOSE',
+  'Ctrl+9': 'COMMANDLINE',
+  'Ctrl+0': 'CLEANSCREEN',
 };
 
-const ADDED_LATER = ['Ctrl+C', 'Ctrl+X', 'Ctrl+V', 'Ctrl+Shift+C', 'Ctrl+Shift+V', 'Ctrl+W', 'Ctrl+F4'];
+const ADDED_LATER = ['Ctrl+C', 'Ctrl+X', 'Ctrl+V', 'Ctrl+Shift+C', 'Ctrl+Shift+V', 'Ctrl+W', 'Ctrl+F4', 'Ctrl+9', 'Ctrl+0'];
 
 let defaultAliases: Record<string, string[]> | null = null;
 export let keyMap: Record<string, string> = { ...DEFAULT_KEYS };
