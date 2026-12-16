@@ -204,9 +204,13 @@ export class PropertiesPalette {
           if (r.kind === 'choice' && val === '\u0000') return;
           if (input instanceof HTMLInputElement && input.type !== 'checkbox' && !same && val === '') return;
           try {
+            d.beginEdit(true);
+            for (const e of sel) d.touch(e);
             d.checkpoint();
             for (const e of sel) r.set!(e, val);
-            ed.modified(); ed.redraw();
+            d.endEdit();
+            d.rev++;
+            ed.modified(); ed.redrawView();
             this.onEdit();
           } catch (err) { ed.log(String((err as Error).message)); }
           this.render(sel);

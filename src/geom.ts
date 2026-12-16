@@ -187,7 +187,7 @@ export function entPaths(d: Drawing, e: Entity, depth = 0): Pt[][] {
       return [out];
     }
     case 'text': {
-      const w = textWidth(e.text, e.h);
+      const w = textWidth(e.text, e.h) * (e.wf ?? d.textStyle(e.style).width ?? 1);
       const ox = e.align === 1 ? -w / 2 : e.align === 2 ? -w : 0;
       const corners = [pt(ox, 0), pt(ox + w, 0), pt(ox + w, e.h), pt(ox, e.h), pt(ox, 0)];
       return [corners.map(c => add(e.p, rotPt(c, pt(0, 0), e.rot)))];
@@ -237,17 +237,20 @@ export function entBox(d: Drawing, e: Entity): Box {
 /** Hidden slot on each entity for its cached box (not copied by spread, not saved by JSON). A WeakMap with
  *  hundreds of thousands of keys makes garbage collection slow in Safari/WebKit (the Mac app). */
 const BOX = Symbol('box');
-type BoxSlot = { rev: number; d: Drawing; b: Box };
-/** entBox, remembered until the drawing changes (d.rev): used by picking, snapping and culling on every mouse move. */
+type BoxSlot = { ep: number; d: Drawing; b: Box };
+/** entBox, remembered until the entity is edited or the drawing changes as a whole (d.epoch):
+ *  used by picking, snapping and culling on every mouse move. */
 export function entBoxCached(d: Drawing, e: Entity): Box {
   const o = e as unknown as Record<symbol, BoxSlot | undefined>;
   const c = o[BOX];
-  if (c && c.rev === d.rev && c.d === d) return c.b;
+  if (c && c.ep === d.epoch && c.d === d && !d.isTouched(e)) return c.b;
   const b = entBox(d, e);
-  if (c) { c.rev = d.rev; c.d = d; c.b = b; }
-  else Object.defineProperty(e, BOX, { value: { rev: d.rev, d, b }, writable: true, enumerable: false, configurable: true });
+  if (c) { c.ep = d.epoch; c.d = d; c.b = b; }
+  else Object.defineProperty(e, BOX, { value: { ep: d.epoch, d, b }, writable: true, enumerable: false, configurable: true });
   return b;
 }
+/** Forget an entity's cached box (it was edited). */
+export function dropBox(e: Entity) { const o = e as unknown as Record<symbol, BoxSlot | undefined>; if (o[BOX]) o[BOX]!.ep = -1; }
 
 /** Approximate text width (monospace-ish factor; good enough for picking/bounds). */
 export function textWidth(s: string, h: number) {

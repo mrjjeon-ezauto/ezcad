@@ -724,10 +724,24 @@ export function registerCommand(def: CmdDef) {
   if (i >= 0) COMMANDS[i] = def; else COMMANDS.push(def);
 }
 
+/** Commands whose changes are limited to the entities they pick, select, add or remove: their edits on big
+ *  drawings only redo those entities (undo text, display list). Others mark the whole drawing changed. */
+const TRACKED = new Set([
+  'LINE', 'PLINE', 'CIRCLE', 'ARC', 'RECTANG', 'POLYGON', 'ELLIPSE', 'POINT', 'SPLINE', 'XLINE', 'RAY', 'DONUT',
+  'TEXT', 'MTEXT', 'TEXTEDIT', 'MOVE', 'COPY', 'ROTATE', 'SCALE', 'MIRROR', 'STRETCH', 'ERASE', 'TRIM', 'EXTEND',
+  'OFFSET', 'FILLET', 'CHAMFER', 'BREAK', 'BREAKATPOINT', 'LENGTHEN', 'EXPLODE', 'JOIN', 'GRIP', 'CHPROP', 'MATCHPROP',
+  'DIMLINEAR', 'DIMALIGNED', 'DIMRADIUS', 'DIMDIAMETER', 'DIMANGULAR', 'DIMCONTINUE', 'DIMBASELINE', 'LEADER', 'QLEADER',
+  'HATCH', 'WIPEOUT', 'REVCLOUD', 'DIST', 'ID', 'LIST', 'AREA', 'ZOOM', 'ZOOMEXTENTS', 'PAN', 'CENTERMARK', 'CENTERLINE',
+  'UNDO', 'REDO',
+]);
+
 export async function runCommand(ed: Editor, def: CmdDef) {
   if (ed.cmdName) return;
   ed.cmdName = def.name;
   ed.log(`명령: ${def.name} (${def.ko})`);
+  const d0 = ed.d;
+  ed.bindSelection();
+  d0.beginEdit(TRACKED.has(def.name));
   try {
     await def.fn(ed);
   } catch (e) {
@@ -738,7 +752,11 @@ export async function runCommand(ed: Editor, def: CmdDef) {
     ed.ov.preview = [];
     ed.onPrompt('명령:');
     ed.onChange();
-    if (def.viewOnly) ed.redrawView(); else ed.redraw();
+    const tracked = TRACKED.has(def.name) && ed.d === d0;
+    d0.endEdit();
+    if (def.viewOnly) ed.redrawView();
+    else if (tracked) { d0.rev++; ed.redrawView(); } // only touched entities are redone
+    else ed.redraw();
   }
 }
 

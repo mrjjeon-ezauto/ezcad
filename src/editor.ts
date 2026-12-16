@@ -79,14 +79,23 @@ export class Editor {
     this.view = new View(canvas);
   }
 
-  /** Full redraw: the drawing may have changed, so cached geometry is rebuilt. */
+  /** Redraw after the drawing may have changed. Outside a tracked edit anything may have changed, so every cache
+   *  is dropped; inside one only the touched entities are redone. */
   redraw() {
-    this.d.rev++;
+    this.bindSelection();
+    if (this.d.inTrackedEdit) this.d.rev++; else this.d.markAll();
     this.redrawView();
+  }
+
+  /** Let the drawing see the selection (selected entities count as touched by edits). */
+  bindSelection() {
+    const d = this.d, sel = this.ov.selection;
+    d.selected = () => (sel.size ? d.ents.filter(e => sel.has(e.id)) : []);
   }
 
   /** Redraw after only the view, cursor or overlay changed (mouse move, pan, zoom): reuses the cached picture. */
   redrawView() {
+    this.bindSelection();
     this.ov.ortho = this.settings.ortho;
     this.view.render(this.d, this.ov);
   }
@@ -171,13 +180,14 @@ export class Editor {
       if (r.kind === 'enter') return null;
       if (r.kind === 'text') return r.text;
       const e = this.pick(r.p);
-      if (e) { this.lastPick = r.p; return e; }
+      if (e) { this.lastPick = r.p; this.d.touch(e); return e; }
     }
   }
   lastPick: Pt = { x: 0, y: 0 };
 
   /** Add (or remove) a picked entity; group members (GROUP, TABLE) come along. */
   selectHit(hit: Entity, on: boolean) {
+    this.d.touch(hit);
     const ids = hit.grp ? this.groupIds(hit.grp) : [hit.id];
     for (const id of ids) if (on) this.ov.selection.add(id); else this.ov.selection.delete(id);
   }

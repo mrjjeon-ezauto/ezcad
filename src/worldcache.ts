@@ -7,7 +7,7 @@ import { aciToCss } from './aci';
 import { ltPattern } from './styles';
 import { attrTextEnts } from './electrical';
 import {
-  apply, arcPoints, polySegs, insertMatrix, matMul, IDENT, type Mat, matScaleFactor, entBox, entBoxCached,
+  apply, arcPoints, polySegs, insertMatrix, matMul, IDENT, type Mat, matScaleFactor, entBox, entBoxCached, dropBox,
   emptyBox, type Box, textWidth,
 } from './geom';
 import type { TextEnt } from './model';
@@ -17,8 +17,16 @@ interface Stroke { css: string; pat: number[] | null; paths: Path2D[]; n: number
 export interface Item { e: Entity; m: Mat; pc: number; lt: string; b: Box }
 /** Texts of similar height: drawn one by one when readable, as one batch of bars when too small to read. */
 interface TextGroup { css: string; hmax: number; bars: Path2D; items: Item[] }
-interface Tile { box: Box; strokes: Map<string, Stroke>; fills: Item[]; items: Item[]; texts: Map<string, TextGroup> }
-export interface WorldCache { d: Drawing; rev: number; tiles: Tile[]; buildMs: number }
+interface Tile { box: Box; strokes: Map<string, Stroke>; fills: Item[]; items: Item[]; texts: Map<string, TextGroup>; members: Set<Entity> }
+export interface WorldCache {
+  d: Drawing; epoch: number; tiles: Tile[]; buildMs: number;
+  /** Re-emit some entities (or all of a tile's members) into the cache. */
+  emitInto: (e: Entity, only: Tile | null, collect?: Set<Tile>) => void;
+  ext: Box;
+}
+/** Which tiles hold each top-level entity (hidden slot). */
+const TILES = Symbol('tiles');
+type TileSlot = { wc: WorldCache; tiles: Tile[] };
 
 const G = 24; // tiles per side
 const CHUNK = 1500; // segments per path before starting a new one (very long paths stroke slowly)
@@ -47,14 +55,32 @@ export function buildWorldCache(d: Drawing): WorldCache | null {
   }
   if (!(ext.x1 <= ext.x2)) { ext.x1 = ext.y1 = 0; ext.x2 = ext.y2 = 1; }
   const tw = Math.max((ext.x2 - ext.x1) / G, 1e-9), th = Math.max((ext.y2 - ext.y1) / G, 1e-9);
-  const tiles: Tile[] = Array.from({ length: G * G }, () => ({ box: emptyBox(), strokes: new Map(), fills: [], items: [], texts: new Map() }));
-  const tileFor = (b: Box): Tile => {
+  const tiles: Tile[] = Array.from({ length: G * G }, () => ({ box: emptyBox(), strokes: new Map(), fills: [], items: [], texts: new Map(), members: new Set() }));
+  // emitting one top-level entity: `only` = add just its pieces that fall in that tile; `collect` = only list its tiles
+  let only: Tile | null = null, collect: Set<Tile> | null = null, topEnt: Entity | null = null;
+  const tileAt = (b: Box): Tile => {
     const cx = b.x1 <= b.x2 ? (b.x1 + b.x2) / 2 : ext.x1, cy = b.x1 <= b.x2 ? (b.y1 + b.y2) / 2 : ext.y1;
     const i = Math.min(G - 1, Math.max(0, Math.floor((cx - ext.x1) / tw))), j = Math.min(G - 1, Math.max(0, Math.floor((cy - ext.y1) / th)));
-    const t = tiles[j * G + i];
+    return tiles[j * G + i];
+  };
+  /** Tile for a piece, or null to skip it (not the tile being rebuilt, or only collecting). */
+  const tileFor = (b: Box): Tile | null => {
+    const t = tileAt(b);
+    if (collect) { collect.add(t); return null; }
+    if (only && t !== only) return null;
     if (b.x1 <= b.x2) { t.box.x1 = Math.min(t.box.x1, b.x1); t.box.y1 = Math.min(t.box.y1, b.y1); t.box.x2 = Math.max(t.box.x2, b.x2); t.box.y2 = Math.max(t.box.y2, b.y2); }
+    if (topEnt && !only) {
+      t.members.add(topEnt);
+      const o = topEnt as unknown as Record<symbol, TileSlot | undefined>;
+      const sl = o[TILES];
+      if (sl && sl.wc === wc) { if (!sl.tiles.includes(t)) sl.tiles.push(t); }
+      else Object.defineProperty(topEnt, TILES, { value: { wc, tiles: [t] }, writable: true, enumerable: false, configurable: true });
+    }
     return t;
   };
+  // filled in below (the closures above refer to it)
+  // eslint-disable-next-line prefer-const
+  let wc: WorldCache;
   const patCache = new Map<string, number[]>();
   const stroke = (t: Tile, css: string, lt: string, k: number): Stroke => {
     let pat = patCache.get(lt);
@@ -81,7 +107,7 @@ export function buildWorldCache(d: Drawing): WorldCache | null {
     if (!g) { g = { css, hmax: 0, bars: new Path2D(), items: [] }; tile.texts.set(key, g); }
     g.hmax = Math.max(g.hmax, hw);
     g.items.push({ e: t, m, pc, lt, b });
-    const w = textWidth(t.text, t.h), x0 = t.align === 1 ? -w / 2 : t.align === 2 ? -w : 0;
+    const w = textWidth(t.text, t.h) * (t.wf ?? d.textStyle(t.style).width ?? 1), x0 = t.align === 1 ? -w / 2 : t.align === 2 ? -w : 0;
     const cs = Math.cos(t.rot), sn = Math.sin(t.rot);
     const q = [[x0, 0], [x0 + w, 0], [x0 + w, t.h], [x0, t.h]].map(([x, y]) => apply(m, { x: t.p.x + x * cs - y * sn, y: t.p.y + x * sn + y * cs }));
     g.bars.moveTo(q[0].x, q[0].y); for (let i = 1; i < 4; i++) g.bars.lineTo(q[i].x, q[i].y); g.bars.closePath();
@@ -93,6 +119,7 @@ export function buildWorldCache(d: Drawing): WorldCache | null {
     switch (e.type) {
       case 'line': case 'circle': case 'arc': case 'poly': case 'ellipse': {
         const t = tileFor(b);
+        if (!t) return;
         const s = stroke(t, aciToCss(aci), lt, d.ltscale * matScaleFactor(m));
         if (e.type === 'line') poly(s, [e.p1, e.p2], m);
         else if (e.type === 'circle') {
@@ -129,11 +156,12 @@ export function buildWorldCache(d: Drawing): WorldCache | null {
         // big blocks are split over tiles by their own entities; small ones stay with the insert
         const big = blk.ents.length > 200;
         for (const be of blk.ents) emit(be, mm, aci, lt, depth + 1, big ? boxOf(mm, entBox(d, be)) : b);
-        if (e.attrs) for (const t of attrTextEnts(d, e)) addText(tileFor(b), t, m, aci, lt, b);
+        if (e.attrs) for (const t of attrTextEnts(d, e)) { const tile = tileFor(b); if (tile) addText(tile, t, m, aci, lt, b); }
         return;
       }
       default: {
         const tile = tileFor(b);
+        if (!tile) return;
         const it = { e, m, pc, lt: plt, b };
         if (e.type === 'text') addText(tile, e, m, pc, plt, b);
         else if (e.type === 'fill') tile.fills.push(it);
@@ -141,8 +169,61 @@ export function buildWorldCache(d: Drawing): WorldCache | null {
       }
     }
   };
-  for (const { e, b } of top) emit(e, IDENT, 7, 'CONTINUOUS', 0, b);
-  return { d, rev: d.rev, tiles: tiles.filter(t => t.box.x1 <= t.box.x2), buildMs: performance.now() - t0 };
+  const emitInto = (e: Entity, o: Tile | null, c?: Set<Tile>) => {
+    if (!d.isVisible(e)) {
+      // hidden (layer off): remember it was seen, so updates do not keep trying
+      if (!o && !c) Object.defineProperty(e, TILES, { value: { wc, tiles: [] }, writable: true, enumerable: false, configurable: true });
+      return;
+    }
+    only = o; collect = c ?? null; topEnt = e;
+    try { emit(e, IDENT, 7, 'CONTINUOUS', 0, entBoxCached(d, e)); } finally { only = null; collect = null; topEnt = null; }
+  };
+  wc = { d, epoch: d.epoch, tiles, buildMs: 0, emitInto, ext };
+  for (const e of d.ents) emitInto(e, null);
+  d.trackedEnts = d.ents;
+  wc.buildMs = performance.now() - t0;
+  return wc;
+}
+
+/**
+ * Bring the cache up to date after a tracked edit: only the tiles that held or now hold a changed entity are
+ * rebuilt. Returns false when it is cheaper (or needed) to rebuild everything.
+ */
+export function updateWorldCache(wc: WorldCache, changed: Set<Entity>, removed: Entity[]): boolean {
+  const d = wc.d;
+  if (d.ents !== d.trackedEnts) return false;
+  // entities added without add() (copies pushed onto the array) have no tiles yet
+  const slotOf0 = (e: Entity) => (e as unknown as Record<symbol, TileSlot | undefined>)[TILES];
+  for (const e of d.ents) { const sl = slotOf0(e); if (!sl || sl.wc !== wc) changed.add(e); }
+  if (!changed.size && !removed.length) return true;
+  if (changed.size + removed.length > 20000) return false;
+  const dirty = new Set<Tile>();
+  const slotOf = (e: Entity) => (e as unknown as Record<symbol, TileSlot | undefined>)[TILES];
+  for (const e of [...removed, ...changed]) {
+    const sl = slotOf(e);
+    if (sl && sl.wc === wc) { for (const t of sl.tiles) { dirty.add(t); t.members.delete(e); } sl.tiles = []; }
+  }
+  const live = new Set(d.ents);
+  for (const e of changed) {
+    if (!live.has(e)) continue;
+    dropBox(e);
+    const ts = new Set<Tile>();
+    wc.emitInto(e, null, ts);
+    if (!ts.size) { Object.defineProperty(e, TILES, { value: { wc, tiles: [] }, writable: true, enumerable: false, configurable: true }); continue; }
+    for (const t of ts) {
+      t.members.add(e); dirty.add(t);
+      const sl = slotOf(e);
+      if (sl && sl.wc === wc) sl.tiles.push(t);
+      else Object.defineProperty(e, TILES, { value: { wc, tiles: [t] }, writable: true, enumerable: false, configurable: true });
+    }
+  }
+  // rebuild dirty tiles from their members, in drawing order
+  for (const t of dirty) {
+    t.box = emptyBox(); t.strokes = new Map(); t.fills = []; t.items = []; t.texts = new Map();
+    const order = [...t.members];
+    for (const e of order) wc.emitInto(e, t);
+  }
+  return true;
 }
 
 /** Screen-space hooks the cache needs from the view. */

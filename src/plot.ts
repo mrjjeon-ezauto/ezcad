@@ -134,7 +134,7 @@ function flattenEnts(d: Drawing, ents: Entity[], M: Mat, paperLt: boolean): { pa
       }
       case 'ellipse': P(ellipsePoints(e.c, e.major, e.ratio, e.t1, e.t2)); break;
       case 'point': P([e.p, { x: e.p.x + 1e-6, y: e.p.y }]); break;
-      case 'text': T(e.p, e.h, e.rot, e.text, e.align, d.textStyle(e.style).width || 1); break;
+      case 'text': T(e.p, e.h, e.rot, e.text, e.align, e.wf ?? (d.textStyle(e.style).width || 1)); break;
       case 'insert': {
         const b = d.blocks.get(e.name);
         if (!b || depth > 8) break;

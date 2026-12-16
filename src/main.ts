@@ -172,7 +172,7 @@ function activate(doc: Doc) {
   else if (doc.d.ents.length) ed.view.zoomExtents(doc.d);
   else ed.view.zoomBox({ x1: 0, y1: 0, x2: 420, y2: 297 });
   ed.onChange();
-  ed.redraw();
+  ed.redrawView(); // each drawing keeps its own display list
   canvas.focus();
 }
 
@@ -221,6 +221,12 @@ async function closeDoc(doc: Doc): Promise<boolean> {
   return true;
 }
 
+/** Prepare a big drawing's undo texts in idle slices, so the first edit after opening does not stall. */
+function warmUndoSoon(d: Drawing) {
+  const step = () => { if (!docs.some(x => x.d === d) && ed.d !== d) return; if (!d.warmUndo(10)) setTimeout(step, 25); };
+  setTimeout(step, 500);
+}
+
 /** A blank, untouched tab can be reused when opening a file. */
 const isBlank = (doc: Doc) => !doc.path && !ed.dirty && doc === cur && !ed.d.ents.length && ed.d.undoCount() === 0;
 
@@ -232,6 +238,7 @@ function loadDrawing(d: Drawing, name: string | null, path: string | null) {
   if (cur && isBlank(cur)) docs.splice(docs.indexOf(cur), 1, doc);
   else docs.push(doc);
   activate(doc);
+  warmUndoSoon(d);
   ed.view.zoomExtents(ed.d);
   ed.redraw();
 }
@@ -1030,7 +1037,7 @@ window.addEventListener('drop', async ev => {
 });
 
 // ---------------- layout ----------------
-function resize() { ed.view.resize(); ed.redraw(); }
+function resize() { ed.view.resize(); ed.redrawView(); }
 
 // Screen space: ribbon size (full / compact / hidden) and command area height (drag splitter, collapse).
 type RibMode = 'full' | 'compact' | 'hidden';

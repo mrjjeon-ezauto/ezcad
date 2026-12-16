@@ -2,7 +2,7 @@
 import { SNAP_LABELS } from './snap';
 import { ltPattern, fontCss, type TextStyle } from './styles';
 import { insertAttrTexts } from './electrical';
-import { buildWorldCache, drawWorldCache, type WorldCache } from './worldcache';
+import { buildWorldCache, drawWorldCache, updateWorldCache, type WorldCache } from './worldcache';
 import type { Drawing, Entity, Pt } from './model';
 import { aciToCss } from './aci';
 import { planPaths, bounds } from './mesh';
@@ -59,7 +59,9 @@ export class View {
   private sceneKey = '';
   private sceneView = { ox: 0, oy: 0, scale: 1 };
   /** World-coordinate display list of the drawing (rebuilt when the drawing changes). */
-  private wc: WorldCache | null = null;
+  /** Display list used for the last picture (diagnostics). */
+  wc: WorldCache | null = null;
+  private wcs = new WeakMap<Drawing, WorldCache>();
   /** How long the last full picture took (ms): fast drawings rebuild at once while panning. */
   private buildMs = 0;
   private rebuildTimer = 0;
@@ -176,7 +178,10 @@ export class View {
     if (ov.tracked?.length || ov.guides?.length) this.drawGuides(ov);
     if (ov.snap) this.drawSnap(ov.snap);
     if (ov.cursor) this.drawCursor(ov.cursor, ov.picking);
+    this.onRender?.();
   }
+  /** Called after every frame (e.g. to keep the in-place text editor on its text while zooming). */
+  onRender: (() => void) | null = null;
 
   /** Draw the drawing itself (background, grid/paper, entities) into the cached picture. */
   private buildScene(d: Drawing, ov: Overlay, key: string) {
@@ -193,9 +198,17 @@ export class View {
     if (L) this.drawPaper(d, L.pw, L.ph, ov);
     else if (this.grid) this.drawGrid();
     const lo = this.toWorld(0, this.h), hi = this.toWorld(this.w, 0);
-    if (!L && (!this.wc || this.wc.d !== d || this.wc.rev !== d.rev)) this.wc = buildWorldCache(d);
-    if (!L && this.wc) {
-      this.drawnCount = drawWorldCache(this.wc, {
+    let wc: WorldCache | null = null;
+    if (!L) {
+      // one display list per open drawing; after a tracked edit only the changed tiles are redone
+      const old = this.wcs.get(d);
+      if (old && old.epoch === d.epoch && updateWorldCache(old, d.changedForDisplay(), d.removedCache)) wc = old;
+      else { wc = buildWorldCache(d); if (wc) this.wcs.set(d, wc); else this.wcs.delete(d); }
+      d.displayCaughtUp();
+      this.wc = wc;
+    }
+    if (!L && wc) {
+      this.drawnCount = drawWorldCache(wc, {
         ctx: c, dpr: this.dpr, scale: this.scale, ox: this.ox, oy: this.oy,
         drawItem: it => this.drawEnt(d, it.e, it.m, it.pc, null, 0, it.lt),
       }, lo, hi);
@@ -373,7 +386,7 @@ export class View {
         c.fillRect(s.x - 1.5, s.y - 1.5, 3, 3);
         break;
       }
-      case 'text': this.drawText(e.p, e.h, e.rot, e.text, e.align, m, d.textStyle(e.style)); break;
+      case 'text': this.drawText(e.p, e.h, e.rot, e.text, e.align, m, d.textStyle(e.style), e.wf); break;
       case 'insert': {
         const b = d.blocks.get(e.name);
         if (!b || depth > 8) break;
@@ -470,13 +483,13 @@ export class View {
     return Math.min(256, Math.max(24, Math.ceil(rWorld * this.scale / 3)));
   }
 
-  private drawText(p: Pt, h: number, rot: number, text: string, align: 0 | 1 | 2, m: Mat, ts?: TextStyle) {
+  private drawText(p: Pt, h: number, rot: number, text: string, align: 0 | 1 | 2, m: Mat, ts?: TextStyle, wf?: number) {
     const c = this.ctx;
     const sp = this.toScreen(apply(m, p));
     const hs = h * matScaleFactor(m) * this.scale;
     if (hs < 1.5) {
       // too small: draw a bar
-      const w = textWidth(text, h) * matScaleFactor(m) * this.scale;
+      const w = textWidth(text, h) * (wf ?? ts?.width ?? 1) * matScaleFactor(m) * this.scale;
       c.save(); c.translate(sp.x, sp.y); c.rotate(-(rot + matAngle(m)));
       c.globalAlpha = 0.5; c.fillRect(align === 1 ? -w / 2 : align === 2 ? -w : 0, -hs, Math.max(w, 1), Math.max(hs, 1)); c.restore();
       return;
@@ -485,7 +498,8 @@ export class View {
     c.translate(sp.x, sp.y);
     c.rotate(-(rot + matAngle(m)));
     if (matDet(m) < 0) c.scale(1, -1);
-    if (ts && (ts.width !== 1 || ts.oblique)) c.transform(ts.width || 1, 0, -Math.tan((ts.oblique || 0) * Math.PI / 180), 1, 0, 0);
+    const xw = wf ?? ts?.width ?? 1;
+    if (xw !== 1 || ts?.oblique) c.transform(xw || 1, 0, -Math.tan((ts?.oblique || 0) * Math.PI / 180), 1, 0, 0);
     c.font = `${hs * 1.3}px ${fontCss(ts?.font ?? '')}`;
     c.textAlign = align === 1 ? 'center' : align === 2 ? 'right' : 'left';
     c.textBaseline = 'alphabetic';

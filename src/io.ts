@@ -1,7 +1,7 @@
 // File import (DWG/DXF via LibreDWG WASM) and DXF export (AutoCAD R12 ASCII).
 import { LINETYPES, LT_NAMES } from './styles';
 import { Drawing, BYLAYER, type Entity, type Pt, type Block, type Layout, type InsertEnt, type AttGeom, type TextEnt } from './model';
-import { TAU, normAng, polar, dimGeometry, ellipsePoints, insertMatrix, transformEnt, apply, matInvert } from './geom';
+import { TAU, normAng, polar, dimGeometry, ellipsePoints, insertMatrix, transformEnt, apply, matInvert, textWidth } from './geom';
 import { Dwg_File_Type, Dwg_Object_Type, LibreDwg } from '@mlightcad/libredwg-web';
 import { insertAttrTexts, symbolByKind, ensureSymbolBlock, ensureTitleBlock } from './electrical';
 import { weld, featureEdges, groupFaces } from './mesh';
@@ -101,9 +101,24 @@ function splinePoints(e: Any): Pt[] {
 function textEnt(base: { layer: string; color: number; lt?: string }, t: Any): Entity | null {
   if (!t || typeof t.text !== 'string') return null;
   const h = t.textHeight || 2.5;
-  const align = (t.halign === 1 || t.halign === 4 ? 1 : t.halign === 2 ? 2 : 0) as 0 | 1 | 2;
-  const p = align && t.endPoint && (t.endPoint.x || t.endPoint.y) ? P(t.endPoint) : P(t.startPoint);
-  const te: Entity = { id: 0, ...base, type: 'text', p, h, rot: t.rotation || 0, text: cleanText(t.text), align };
+  const ha = t.halign ?? 0, va = t.valign ?? 0;
+  const hasEnd = !!(t.endPoint && (t.endPoint.x || t.endPoint.y));
+  const text = cleanText(t.text);
+  let rot = t.rotation || 0, wf = t.xScale && t.xScale > 0 ? t.xScale : undefined;
+  let align = (ha === 1 || ha === 4 ? 1 : ha === 2 ? 2 : 0) as 0 | 1 | 2;
+  let p = (ha || va) && hasEnd ? P(t.endPoint) : P(t.startPoint);
+  if ((ha === 3 || ha === 5) && hasEnd) {
+    // aligned / fit: the text fills the line from the first to the second point
+    const a = P(t.startPoint), b = P(t.endPoint), L = Math.hypot(b.x - a.x, b.y - a.y);
+    rot = Math.atan2(b.y - a.y, b.x - a.x); align = 1; p = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const w0 = textWidth(text, h);
+    if (L > 0 && w0 > 0) wf = L / w0;
+  }
+  // we keep the baseline: move middle / top / bottom alignment points onto it
+  const dy = ha === 4 || va === 2 ? -h / 2 : va === 3 ? -h : va === 1 ? h * 0.3 : 0;
+  if (dy) p = { x: p.x - Math.sin(rot) * dy, y: p.y + Math.cos(rot) * dy };
+  const te: Entity = { id: 0, ...base, type: 'text', p, h, rot, text, align };
+  if (wf != null && Math.abs(wf - 1) > 1e-6) te.wf = wf;
   if (t.styleName && String(t.styleName).toUpperCase() !== 'STANDARD') te.style = String(t.styleName);
   return te;
 }
@@ -593,9 +608,10 @@ function writeEnt(w: W, d: Drawing, e: Entity) {
       if (e.style && !/^standard$/i.test(e.style)) {
         const ts = d.textStyle(e.style);
         w.g(7, safeName(ts.name));
-        if (ts.width !== 1) w.g(41, ts.width);
+        if (e.wf == null && ts.width !== 1) w.g(41, ts.width);
         if (ts.oblique) w.g(51, ts.oblique);
       }
+      if (e.wf != null && e.wf !== 1) w.g(41, e.wf);
       if (e.align) { w.g(72, e.align); w.pt(e.p, 11); }
       break;
     case 'insert':

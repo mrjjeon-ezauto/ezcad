@@ -26,6 +26,8 @@ export interface ArcEnt extends Base { type: 'arc'; c: Pt; r: number; a1: number
 export interface PolyEnt extends Base { type: 'poly'; pts: Pt[]; bulges: number[]; closed: boolean }
 export interface TextEnt extends Base {
   type: 'text'; p: Pt; h: number; rot: number; text: string;
+  /** Width factor of this text (DWG/DXF group 41); overrides the style's width when set. */
+  wf?: number;
   /** Marks generated text, e.g. 'wireno' for wire number labels. */
   role?: string;
   /** Text style name (default Standard). */
@@ -162,7 +164,7 @@ export class Drawing {
     if (this.space) { this.syncLayout(); this.ents = this.modelStash!; this.modelStash = null; }
     if (name) { this.modelStash = this.ents; this.ents = this.layout(name)!.ents; }
     this.space = name;
-    this.rev++;
+    this.markAll();
   }
   /** All entities in every space (for id allocation and searches). */
   allEnts(): Entity[] { this.syncLayout(); return [...this.modelEnts, ...this.layouts.flatMap(l => l.ents)]; }
@@ -173,6 +175,7 @@ export class Drawing {
     const ent = { ...e, id: this.newId() } as unknown as T;
     this.ents.push(ent);
     this.rev++;
+    if (this.editDepth > 0) this.cur.add(ent); else this.epoch++;
     return ent;
   }
 
@@ -215,15 +218,141 @@ export class Drawing {
     return !l || l.on;
   }
 
-  // ---- undo/redo via snapshots ----
-  private undoStack: string[] = [];
-  private redoStack: string[] = [];
+  // ---- change tracking ----
+  // Big drawings (hundreds of thousands of entities) cannot be re-serialised or re-drawn from scratch on every edit.
+  // Edits made by "tracked" commands only change entities they touched (picked, selected, added, removed), so undo
+  // snapshots and the display list only redo those. Anything else marks the whole drawing changed (epoch++).
+  /** Bumped when anything may have changed: cached boxes, undo texts and display lists are all dropped. */
+  epoch = 0;
+  private cur = new Set<Entity>();
+  private prevUndo = new Set<Entity>();
+  /** Touched entities the display list has not seen yet, and entities removed since. */
+  prevCache = new Set<Entity>();
+  removedCache: Entity[] = [];
+  /** The entity array the display list was built from (other code replacing the array means: rebuild all). */
+  trackedEnts: Entity[] | null = null;
+  private tracked = false;
+  /** Inside an edit limited to touched entities? */
+  get inTrackedEdit() { return this.editDepth > 0 && this.tracked; }
+  private editDepth = 0;
+  /** Entities the editor has selected (they count as touched). */
+  selected: () => Iterable<Entity> = () => [];
+  /** An entity a tracked edit may change. */
+  touch(e: Entity) { this.cur.add(e); }
+  /** Is `e` part of the edit in progress (its cached geometry may be out of date)? */
+  isTouched(e: Entity) { return this.cur.has(e); }
+  /** Everything may have changed. */
+  markAll() { this.epoch++; this.rev++; this.prevCache.clear(); this.prevUndo.clear(); this.removedCache = []; }
+  /** Start an edit; `trackedEdit` = its changes are limited to touched entities. Pair with endEdit(). */
+  beginEdit(trackedEdit: boolean) {
+    if (this.editDepth++ === 0) this.tracked = trackedEdit;
+    else if (!trackedEdit) this.tracked = false;
+    if (!this.tracked) this.markAll();
+  }
+  endEdit() {
+    for (const e of this.cur) { this.prevUndo.add(e); this.prevCache.add(e); }
+    this.cur.clear();
+    if (--this.editDepth <= 0) { this.editDepth = 0; this.tracked = false; }
+  }
+  /** Entities whose display may be out of date (for the display list). */
+  changedForDisplay(): Set<Entity> {
+    const s = new Set<Entity>(this.prevCache);
+    for (const e of this.cur) s.add(e);
+    for (const e of this.selected()) s.add(e);
+    return s;
+  }
+  /** The display list has caught up with prevCache / removedCache. */
+  displayCaughtUp() { this.prevCache.clear(); this.removedCache = []; }
+
+  // ---- undo/redo via snapshots (one JSON text per entity; unchanged texts are shared between steps) ----
+  private undoStack: Snap[] = [];
+  private redoStack: Snap[] = [];
+  private blocksJson: { epoch: number; s: string } | null = null;
 
   undoCount(): number { return this.undoStack.length; }
 
-  snapshot(): string {
+  private snap(): Snap {
     this.syncLayout();
-    return JSON.stringify({ ents: this.modelEnts, layouts: this.layouts, space: this.space, layers: this.layers, blocks: [...this.blocks.values()], cl: this.currentLayer, ts: this.textStyles, ds: this.dimStyles, lts: this.ltscale });
+    const fresh = new Set<Entity>(this.prevUndo);
+    for (const e of this.cur) fresh.add(e);
+    for (const e of this.selected()) fresh.add(e);
+    this.prevUndo.clear();
+    const ep = this.epoch;
+    let chars = 0;
+    const ents = this.modelEnts.map(e => {
+      const o = e as unknown as Record<symbol, { ep: number; s: string } | undefined>;
+      const c = o[SNAP];
+      if (c && c.ep === ep && !fresh.has(e)) return c.s;
+      const s = JSON.stringify(e);
+      chars += s.length;
+      if (c) { c.ep = ep; c.s = s; } else Object.defineProperty(e, SNAP, { value: { ep, s }, writable: true, enumerable: false, configurable: true });
+      return s;
+    });
+    if (!this.blocksJson || this.blocksJson.epoch !== ep) this.blocksJson = { epoch: ep, s: JSON.stringify([...this.blocks.values()]) };
+    const rest = JSON.stringify({ layouts: this.layouts, space: this.space, layers: this.layers, cl: this.currentLayer, ts: this.textStyles, ds: this.dimStyles, lts: this.ltscale });
+    chars += rest.length + ents.length * 4;
+    return { ents, blocks: this.blocksJson.s, rest, chars };
+  }
+  private joinSnap(sn: Snap) { return `{"ents":[${sn.ents.join(',')}],"blocks":${sn.blocks},${sn.rest.slice(1)}`; }
+
+  /** Prepare undo texts ahead of the first edit, a slice at a time (call when idle). Returns true when done. */
+  warmUndo(budgetMs = 12): boolean {
+    if (this.editDepth > 0) return false;
+    const ep = this.epoch, t0 = performance.now();
+    const ents = this.modelEnts;
+    for (let i = this.warmAt; i < ents.length; i++) {
+      const e = ents[i];
+      const o = e as unknown as Record<symbol, { ep: number; s: string } | undefined>;
+      const c = o[SNAP];
+      if (!(c && c.ep === ep) && !this.cur.has(e) && !this.prevUndo.has(e)) {
+        const s = JSON.stringify(e);
+        if (c) { c.ep = ep; c.s = s; } else Object.defineProperty(e, SNAP, { value: { ep, s }, writable: true, enumerable: false, configurable: true });
+      }
+      if ((i & 255) === 0 && performance.now() - t0 > budgetMs) { this.warmAt = i; return false; }
+    }
+    this.warmAt = 0;
+    return true;
+  }
+  private warmAt = 0;
+
+  /** Full drawing state as one JSON text. */
+  snapshot(): string { return this.joinSnap(this.snap()); }
+
+  /** Restore `sn` while the drawing is in state `now` (just captured): entities whose text did not change are
+   *  kept as they are (display list and caches stay valid), only the others are rebuilt. */
+  private restoreSnap(sn: Snap, now: Snap) {
+    if (!this.space && sn.blocks === now.blocks && sn.rest === now.rest && this.modelEnts.length === now.ents.length) {
+      // unchanged texts are the same string objects: match the common head and tail by identity, the rest by text
+      const a = sn.ents, b = now.ents, cur = this.ents;
+      let h = 0;
+      while (h < a.length && h < b.length && a[h] === b[h]) h++;
+      let t = 0;
+      while (t < a.length - h && t < b.length - h && a[a.length - 1 - t] === b[b.length - 1 - t]) t++;
+      const byText = new Map<string, Entity>();
+      for (let i = h; i < b.length - t; i++) byText.set(b[i], cur[i]);
+      const ep = this.epoch, kept = new Set<Entity>();
+      const ents: Entity[] = new Array(a.length);
+      for (let i = 0; i < h; i++) ents[i] = cur[i];
+      for (let i = 0; i < t; i++) ents[a.length - 1 - i] = cur[b.length - 1 - i];
+      for (let i = h; i < a.length - t; i++) {
+        const s = a[i], e = byText.get(s);
+        if (e && !kept.has(e)) { kept.add(e); ents[i] = e; continue; }
+        const n = JSON.parse(s) as Entity;
+        Object.defineProperty(n, SNAP, { value: { ep, s }, writable: true, enumerable: false, configurable: true });
+        ents[i] = n;
+      }
+      for (let i = h; i < b.length - t; i++) if (!kept.has(cur[i])) this.removedCache.push(cur[i]);
+      const known = this.ents === this.trackedEnts;
+      this.ents = ents;
+      if (known) this.trackedEnts = ents;
+      for (let i = h; i < a.length - t; i++) if (ents[i].id >= this.nextId) this.nextId = ents[i].id + 1;
+      this.rev++;
+      return;
+    }
+    this.restore(this.joinSnap(sn));
+    // the restored entities match their texts: keep them for the next snapshot
+    const ep = this.epoch;
+    this.modelEnts.forEach((e, i) => Object.defineProperty(e, SNAP, { value: { ep, s: sn.ents[i] }, writable: true, enumerable: false, configurable: true }));
   }
 
   restore(s: string) {
@@ -239,27 +368,29 @@ export class Drawing {
     if (o.ds) this.dimStyles = o.ds;
     if (o.lts) this.ltscale = o.lts;
     this.nextId = this.allEnts().reduce((m, e) => Math.max(m, e.id), 0) + 1;
-    this.rev++;
+    this.markAll();
   }
 
   /** Call before every modifying operation. */
   checkpoint() {
     this.rev++;
-    this.push(this.undoStack, this.snapshot());
-    // keep undo memory bounded for big drawings (each step is a full snapshot); the budget is shared by all open drawings
+    if (!this.tracked) this.markAll();
+    this.push(this.undoStack, this.snap());
+    // keep undo memory bounded; the budget is shared by all open drawings
     while (this.undoStack.length > 200 || (this.undoStack.length > 3 && undoChars > UNDO_BUDGET)) this.drop(this.undoStack.shift()!);
     this.redoStack.forEach(s => this.drop(s));
     this.redoStack = [];
   }
-  private push(st: string[], s: string) { st.push(s); undoChars += s.length; }
-  private drop(s: string) { undoChars -= s.length; }
+  private push(st: Snap[], s: Snap) { st.push(s); undoChars += s.chars; }
+  private drop(s: Snap) { undoChars -= s.chars; }
 
   undo(): boolean {
     const s = this.undoStack.pop();
     if (!s) return false;
     this.drop(s);
-    this.push(this.redoStack, this.snapshot());
-    this.restore(s);
+    const now = this.snap();
+    this.push(this.redoStack, now);
+    this.restoreSnap(s, now);
     return true;
   }
 
@@ -267,8 +398,9 @@ export class Drawing {
     const s = this.redoStack.pop();
     if (!s) return false;
     this.drop(s);
-    this.push(this.undoStack, this.snapshot());
-    this.restore(s);
+    const now = this.snap();
+    this.push(this.undoStack, now);
+    this.restoreSnap(s, now);
     return true;
   }
 
@@ -277,7 +409,9 @@ export class Drawing {
 
   remove(ids: Set<number>) {
     this.rev++;
-    this.ents = this.ents.filter(e => !ids.has(e.id));
+    const known = this.ents === this.trackedEnts;
+    this.ents = this.ents.filter(e => { if (!ids.has(e.id)) return true; this.removedCache.push(e); return false; });
+    if (known) this.trackedEnts = this.ents;
   }
 }
 
@@ -285,6 +419,9 @@ export class Drawing {
  *  instead of filling memory. */
 const UNDO_BUDGET = 200e6;
 let undoChars = 0;
+/** Hidden slot holding an entity's last undo text. */
+const SNAP = Symbol('snap');
+interface Snap { ents: string[]; blocks: string; rest: string; chars: number }
 
 /** Deep copy an entity and give it a fresh id. */
 export function cloneEnt<T extends Entity>(d: Drawing, e: T): T {
