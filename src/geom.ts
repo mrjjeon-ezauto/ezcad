@@ -234,6 +234,16 @@ export function entBox(d: Drawing, e: Entity): Box {
   return b;
 }
 
+const boxCache = new WeakMap<Entity, { rev: number; d: Drawing; b: Box }>();
+/** entBox, remembered until the drawing changes (d.rev): used by picking, snapping and culling on every mouse move. */
+export function entBoxCached(d: Drawing, e: Entity): Box {
+  const c = boxCache.get(e);
+  if (c && c.rev === d.rev && c.d === d) return c.b;
+  const b = entBox(d, e);
+  boxCache.set(e, { rev: d.rev, d, b });
+  return b;
+}
+
 /** Approximate text width (monospace-ish factor; good enough for picking/bounds). */
 export function textWidth(s: string, h: number) {
   let w = 0;

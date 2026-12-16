@@ -2,7 +2,7 @@
 import { Drawing, type Entity, type Pt } from './model';
 import { View, type Overlay } from './view';
 import { findSnap, type SnapKind, type SnapHit } from './snap';
-import { entDist, entInBox, angleOf, dist, polar, type Box } from './geom';
+import { entDist, entInBox, entBoxCached, angleOf, dist, polar, type Box } from './geom';
 
 export class Cancel extends Error { constructor() { super('cancel'); } }
 
@@ -79,7 +79,14 @@ export class Editor {
     this.view = new View(canvas);
   }
 
+  /** Full redraw: the drawing may have changed, so cached geometry is rebuilt. */
   redraw() {
+    this.d.rev++;
+    this.redrawView();
+  }
+
+  /** Redraw after only the view, cursor or overlay changed (mouse move, pan, zoom): reuses the cached picture. */
+  redrawView() {
     this.ov.ortho = this.settings.ortho;
     this.view.render(this.d, this.ov);
   }
@@ -180,6 +187,8 @@ export class Editor {
     for (let i = this.d.ents.length - 1; i >= 0; i--) {
       const e = this.d.ents[i];
       if (!this.d.isEditable(e)) continue;
+      const b = entBoxCached(this.d, e);
+      if (p.x < b.x1 - bd || p.x > b.x2 + bd || p.y < b.y1 - bd || p.y > b.y2 + bd) continue;
       const dd = entDist(this.d, e, p);
       if (dd <= bd) { bd = dd; best = e; }
     }
@@ -193,7 +202,7 @@ export class Editor {
     if (!add) this.ov.selection.clear();
     for (const e of this.d.ents) if (this.d.isEditable(e) && entInBox(this.d, e, box, crossing)) this.selectHit(e, true);
     this.ov.window = null;
-    this.redraw();
+    this.redrawView(); // only the selection changed
   }
 
   // ---------------- cursor resolution ----------------
@@ -284,7 +293,7 @@ export class Editor {
     return p;
   }
 
-  private updatePreview() {
+  private updatePreview(light = false) {
     const req = this.pending?.req;
     this.ov.preview = [];
     if (req?.preview) {
@@ -295,7 +304,7 @@ export class Editor {
       const p = this.resolveCursor(this.lastCursorWorld).p;
       this.ov.preview = [{ type: 'line', id: -1, layer: '0', color: 7, p1: req.base, p2: p }];
     }
-    this.redraw();
+    if (light) this.redrawView(); else this.redraw();
   }
 
   // ---------------- raw events from UI ----------------
@@ -332,7 +341,7 @@ export class Editor {
       const h = this.pick(raw);
       this.ov.hover = h ? h.id : null;
     } else this.ov.hover = null;
-    this.updatePreview();
+    this.updatePreview(true);
   }
 
   click(sx: number, sy: number, shift: boolean) {
@@ -353,7 +362,7 @@ export class Editor {
       if (!shift && this.settings.pickadd === false) this.ov.selection.clear();
       this.selectHit(hit, !(shift && this.settings.pickadd !== false));
       this.onChange();
-      this.redraw();
+      this.redrawView(); // only the selection changed
     } else {
       this.winStart = raw;
     }

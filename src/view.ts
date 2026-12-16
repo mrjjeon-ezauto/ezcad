@@ -7,7 +7,7 @@ import { aciToCss } from './aci';
 import { planPaths, bounds } from './mesh';
 import {
   arcPoints, ellipsePoints, polySegs, insertMatrix, apply, matMul, IDENT, type Mat, matScaleFactor, matAngle,
-  matDet, dimGeometry, vpCorners, vpMatrix, entBox, emptyBox, boxAdd, boxValid, type Box, TAU, textWidth,
+  matDet, dimGeometry, vpCorners, vpMatrix, entBoxCached, emptyBox, boxAdd, boxValid, type Box, TAU, textWidth,
 } from './geom';
 
 export interface Overlay {
@@ -50,10 +50,22 @@ export class View {
   markerSize = 7;
   hoverHighlight = true;
   private ctx: CanvasRenderingContext2D;
+  private screenCtx: CanvasRenderingContext2D;
   dpr = 1;
+  /** Cached picture of the drawing (everything except cursor, selection, hover and other overlays). */
+  private scene: HTMLCanvasElement | null = null;
+  private sceneD: Drawing | null = null;
+  private sceneKey = '';
+  private sceneView = { ox: 0, oy: 0, scale: 1 };
+  /** How long the last full picture took (ms): fast drawings rebuild at once while panning. */
+  private buildMs = 0;
+  private rebuildTimer = 0;
+  private last: { d: Drawing; ov: Overlay } | null = null;
+  /** Number of entities drawn in the last full picture (for diagnostics). */
+  drawnCount = 0;
 
   constructor(public canvas: HTMLCanvasElement) {
-    this.ctx = canvas.getContext('2d')!;
+    this.ctx = this.screenCtx = canvas.getContext('2d')!;
   }
 
   get w() { return this.canvas.clientWidth; }
@@ -63,7 +75,11 @@ export class View {
     this.dpr = window.devicePixelRatio || 1;
     this.canvas.width = Math.round(this.w * this.dpr);
     this.canvas.height = Math.round(this.h * this.dpr);
+    this.sceneKey = '';
   }
+
+  /** Forget the cached picture (next render draws everything again). */
+  invalidate() { this.sceneKey = ''; }
 
   toScreen(p: Pt): Pt { return { x: this.ox + p.x * this.scale, y: this.oy - p.y * this.scale }; }
   toWorld(sx: number, sy: number): Pt { return { x: (sx - this.ox) / this.scale, y: (this.oy - sy) / this.scale }; }
@@ -90,7 +106,7 @@ export class View {
     const b = emptyBox();
     for (const e of d.ents) {
       if (!d.isVisible(e)) continue;
-      const eb = entBox(d, e);
+      const eb = entBoxCached(d, e);
       if (boxValid(eb)) { boxAdd(b, { x: eb.x1, y: eb.y1 }); boxAdd(b, { x: eb.x2, y: eb.y2 }); }
     }
     if (!boxValid(b)) { this.zoomBox({ x1: 0, y1: 0, x2: 420, y2: 297 }); return; }
@@ -101,19 +117,43 @@ export class View {
   px(n: number) { return n / this.scale; }
 
   render(d: Drawing, ov: Overlay) {
-    const c = this.ctx;
+    this.last = { d, ov };
+    const c = this.ctx = this.screenCtx;
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    c.fillStyle = this.bg;
-    c.fillRect(0, 0, this.w, this.h);
-    const L = d.layout(d.space);
-    if (L) this.drawPaper(d, L.pw, L.ph, ov);
-    else if (this.grid) this.drawGrid();
+    const key = [d.rev, this.w, this.h, this.dpr, this.bg, this.grid, this.gridSpacing, this.showWipeFrame, d.space, ov.activeVp ?? '', d.ltscale].join('|');
+    const sameData = this.scene && this.sceneD === d && this.sceneKey === key;
+    const sv = this.sceneView;
+    const sameView = sv.ox === this.ox && sv.oy === this.oy && sv.scale === this.scale;
+    if (sameData && !sameView && this.buildMs > 30) {
+      // pan/zoom of a heavy drawing: move the old picture now, redraw it properly once the motion stops
+      const k = this.scale / sv.scale;
+      c.fillStyle = this.bg;
+      c.fillRect(0, 0, this.w, this.h);
+      c.drawImage(this.scene!, this.ox - sv.ox * k, this.oy - sv.oy * k, this.w * k, this.h * k);
+      clearTimeout(this.rebuildTimer);
+      this.rebuildTimer = window.setTimeout(() => {
+        if (!this.last) return;
+        this.sceneKey = '';
+        this.render(this.last.d, this.last.ov);
+      }, 140);
+    } else {
+      if (!sameData || !sameView) this.buildScene(d, ov, key);
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.drawImage(this.scene!, 0, 0);
+      c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    }
     this.drawAxes();
 
-    for (const e of d.ents) {
-      if (!d.isVisible(e)) continue;
-      const sel = ov.selection.has(e.id), hov = this.hoverHighlight && ov.hover === e.id;
-      this.drawEnt(d, e, IDENT, 7, sel ? 'sel' : hov ? 'hover' : null);
+    // selection and hover highlight are drawn over the cached picture
+    if (ov.selection.size || (this.hoverHighlight && ov.hover != null)) {
+      let n = 0;
+      for (const e of d.ents) {
+        const sel = ov.selection.has(e.id), hov = this.hoverHighlight && ov.hover === e.id;
+        if (!sel && !hov) continue;
+        if (!d.isVisible(e)) continue;
+        if (sel && !hov && ++n > 4000) continue;
+        this.drawEnt(d, e, IDENT, 7, sel ? 'sel' : 'hover');
+      }
     }
     for (const e of ov.preview) this.drawEnt(d, e, IDENT, 7, 'preview');
     if (ov.selection.size) this.drawGrips(d, ov.selection);
@@ -132,6 +172,61 @@ export class View {
     if (ov.tracked?.length || ov.guides?.length) this.drawGuides(ov);
     if (ov.snap) this.drawSnap(ov.snap);
     if (ov.cursor) this.drawCursor(ov.cursor, ov.picking);
+  }
+
+  /** Draw the drawing itself (background, grid/paper, entities) into the cached picture. */
+  private buildScene(d: Drawing, ov: Overlay, key: string) {
+    const t0 = performance.now();
+    if (!this.scene) this.scene = document.createElement('canvas');
+    const W = Math.max(1, Math.round(this.w * this.dpr)), H = Math.max(1, Math.round(this.h * this.dpr));
+    if (this.scene.width !== W || this.scene.height !== H) { this.scene.width = W; this.scene.height = H; }
+    const c = this.ctx = this.scene.getContext('2d')!;
+    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    c.globalAlpha = 1;
+    c.fillStyle = this.bg;
+    c.fillRect(0, 0, this.w, this.h);
+    const L = d.layout(d.space);
+    if (L) this.drawPaper(d, L.pw, L.ph, ov);
+    else if (this.grid) this.drawGrid();
+    this.drawnCount = this.drawVisible(d, d.ents, IDENT, this.toWorld(0, this.h), this.toWorld(this.w, 0));
+    this.ctx = this.screenCtx;
+    this.sceneD = d;
+    this.sceneKey = key;
+    this.sceneView = { ox: this.ox, oy: this.oy, scale: this.scale };
+    this.buildMs = performance.now() - t0;
+  }
+
+  /**
+   * Draw the entities that can be seen in the world window lo..hi: the rest are skipped,
+   * and entities smaller than a pixel become a dot.
+   */
+  private drawVisible(d: Drawing, ents: Entity[], m: Mat, lo: Pt, hi: Pt): number {
+    const c = this.ctx;
+    const k = this.scale * matScaleFactor(m);
+    const pad = 4 / k;
+    let n = 0;
+    this.batch = new Map();
+    for (const e of ents) {
+      if (!d.isVisible(e)) continue;
+      if (e.type !== 'insert' || !e.attrs) {
+        const b = entBoxCached(d, e);
+        if (b.x1 > b.x2) { this.drawEnt(d, e, m, 7, null); n++; continue; }
+        const tw = e.type === 'text' ? b.x2 - b.x1 + b.y2 - b.y1 : 0;
+        if (b.x1 - tw > hi.x + pad || b.x2 + tw < lo.x - pad || b.y1 - tw > hi.y + pad || b.y2 + tw < lo.y - pad) continue;
+        if (e.type !== 'point' && e.type !== 'fill' && (b.x2 - b.x1) * k < 0.6 && (b.y2 - b.y1) * k < 0.6) {
+          const s = this.toScreen(apply(m, { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }));
+          c.fillStyle = aciToCss(d.colorOf(e, 7));
+          c.fillRect(s.x - 0.5, s.y - 0.5, 1, 1);
+          n++;
+          continue;
+        }
+      }
+      this.drawEnt(d, e, m, 7, null);
+      n++;
+    }
+    this.flushBatch();
+    this.batch = null;
+    return n;
   }
 
   /** Paper sheet plus the model seen through each viewport (paper space). */
@@ -155,7 +250,10 @@ export class View {
       c.beginPath(); c.rect(x1, y1, x2 - x1, y2 - y1); c.clip();
       const m = vpMatrix(vp);
       this.paperLt = true;
-      for (const e of d.modelEnts) if (d.isVisible(e)) this.drawEnt(d, e, m, 7, null);
+      // world window of the model seen through this viewport
+      const inv = (sx: number, sy: number) => { const w = this.toWorld(sx, sy); return { x: (w.x - vp.c.x) / vp.scale + vp.vc.x, y: (w.y - vp.c.y) / vp.scale + vp.vc.y }; };
+      const qa = inv(Math.max(0, x1), Math.min(this.h, y2)), qb = inv(Math.min(this.w, x2), Math.max(0, y1));
+      this.drawVisible(d, d.modelEnts, m, { x: Math.min(qa.x, qb.x), y: Math.min(qa.y, qb.y) }, { x: Math.max(qa.x, qb.x), y: Math.max(qa.y, qb.y) });
       this.paperLt = false;
       c.restore();
       if (ov.activeVp === vp.id) {
@@ -224,8 +322,24 @@ export class View {
   drawEnt(d: Drawing, e: Entity, m: Mat, parentColor: number, mode: string | null, depth = 0, parentLt = 'CONTINUOUS') {
     const c = this.ctx;
     const aci = d.colorOf(e, parentColor);
-    this.style(aciToCss(aci), mode);
     const ltName = d.ltOf(e, parentLt);
+    if (this.batch && !mode) {
+      // plain strokes are collected per colour + dash pattern and stroked together (much faster for big drawings)
+      const sp = this.strokePts(e, m);
+      if (sp) {
+        const dash = this.dashFor(ltName, this.paperLt ? d.ltscale : d.ltscale * matScaleFactor(m));
+        const key = aciToCss(aci) + '|' + (dash ? dash.join(',') : '');
+        let b = this.batch.get(key);
+        if (!b) { b = { path: new Path2D(), dash, n: 0 }; this.batch.set(key, b); }
+        sp.pts.forEach((p, i) => { const s = this.toScreen(apply(m, p)); if (i) b!.path.lineTo(s.x, s.y); else b!.path.moveTo(s.x, s.y); });
+        if (sp.close) b.path.closePath();
+        // very long paths stroke slowly: hand them over in pieces
+        if ((b.n += sp.pts.length) > 512) { this.strokeBatch(key, b); this.batch.delete(key); }
+        return;
+      }
+      if (e.type === 'fill') this.flushBatch(); // fills and wipeouts cover what was drawn before them
+    }
+    this.style(aciToCss(aci), mode);
     if (!mode || mode === 'hover') this.lineDash(ltName, this.paperLt ? d.ltscale : d.ltscale * matScaleFactor(m));
     switch (e.type) {
       case 'line': this.path([e.p1, e.p2], m); c.stroke(); break;
@@ -289,12 +403,55 @@ export class View {
 
   /** Apply a linetype dash pattern (drawing units scaled by LTSCALE) to the canvas. */
   private lineDash(name: string, k: number) {
-    const pat = ltPattern(name);
-    if (!pat.length) return;
+    const px = this.dashFor(name, k);
+    if (px) this.ctx.setLineDash(px);
+  }
+
+  private ltCache = new Map<string, number[]>();
+  /** Screen dash pattern for a linetype, or null for a solid line. */
+  private dashFor(name: string, k: number): number[] | null {
+    let pat = this.ltCache.get(name);
+    if (!pat) { pat = ltPattern(name); this.ltCache.set(name, pat); }
+    if (!pat.length) return null;
     const px = pat.map(v => Math.max(Math.abs(v) * k * this.scale, v === 0 ? 0.8 : 0));
     const period = px.reduce((a, b) => a + b, 0);
-    if (period < 4 || period > 1e5) return; // too dense or too sparse: draw solid
-    this.ctx.setLineDash(px);
+    if (period < 4 || period > 1e5) return null; // too dense or too sparse: draw solid
+    return px;
+  }
+
+  /** Points of an entity that is drawn as one plain stroke (line, circle, arc, polyline, ellipse). */
+  private strokePts(e: Entity, m: Mat): { pts: Pt[]; close: boolean } | null {
+    switch (e.type) {
+      case 'line': return { pts: [e.p1, e.p2], close: false };
+      case 'circle': return { pts: arcPoints(e.c, e.r, 0, TAU, this.circleSegs(e.r * matScaleFactor(m))), close: true };
+      case 'arc': return { pts: arcPoints(e.c, e.r, e.a1, e.a2), close: false };
+      case 'ellipse': return { pts: ellipsePoints(e.c, e.major, e.ratio, e.t1, e.t2), close: false };
+      case 'poly': {
+        const pts: Pt[] = [];
+        for (const s of polySegs(e.pts, e.bulges, e.closed)) {
+          let p = s.kind === 'l' ? [s.p1, s.p2] : arcPoints(s.c, s.r, s.a1, s.a2);
+          if (s.kind === 'a' && Math.hypot(p[0].x - s.p1.x, p[0].y - s.p1.y) > Math.hypot(p[0].x - s.p2.x, p[0].y - s.p2.y)) p = p.reverse();
+          pts.push(...(pts.length ? p.slice(1) : p));
+        }
+        return pts.length ? { pts, close: false } : null;
+      }
+    }
+    return null;
+  }
+
+  private batch: Map<string, { path: Path2D; dash: number[] | null; n: number }> | null = null;
+  private strokeBatch(key: string, b: { path: Path2D; dash: number[] | null }) {
+    const c = this.ctx;
+    c.lineWidth = 1;
+    c.strokeStyle = key.slice(0, key.indexOf('|'));
+    c.setLineDash(b.dash ?? []);
+    c.stroke(b.path);
+  }
+  private flushBatch() {
+    if (!this.batch) return;
+    for (const [key, b] of this.batch) this.strokeBatch(key, b);
+    this.ctx.setLineDash([]);
+    this.batch.clear();
   }
 
   private circleSegs(rWorld: number) {

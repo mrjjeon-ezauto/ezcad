@@ -922,7 +922,7 @@ canvas.addEventListener('mousemove', ev => {
   } else if (panning) { ed.view.ox += x - panning.x; ed.view.oy += y - panning.y; panning = { x, y }; }
   ed.mouseMove(x, y);
 });
-canvas.addEventListener('mouseleave', () => { ed.ov.cursor = null; ed.ov.snap = null; ed.redraw(); });
+canvas.addEventListener('mouseleave', () => { ed.ov.cursor = null; ed.ov.snap = null; ed.redrawView(); });
 canvas.addEventListener('wheel', ev => {
   ev.preventDefault();
   const r = rect();
@@ -970,7 +970,7 @@ canvas.addEventListener('contextmenu', ev => ev.preventDefault());
       ed.view.ox += cx - pinch.cx; ed.view.oy += cy - pinch.cy;
       if (pinch.d > 0) ed.view.zoomAt(cx, cy, d / pinch.d);
       pinch = { d, cx, cy };
-      ed.redraw();
+      ed.redrawView();
       return;
     }
     if (ev.touches.length === 1 && t0) {
@@ -979,7 +979,7 @@ canvas.addEventListener('contextmenu', ev => ev.preventDefault());
       if (t0.moved) {
         clearTimeout(longTimer);
         if (ed.busy) ed.mouseMove(p.x, p.y); // rubber band while a command waits for a point
-        else { ed.view.ox += p.x - t0.x; ed.view.oy += p.y - t0.y; t0.x = p.x; t0.y = p.y; ed.redraw(); }
+        else { ed.view.ox += p.x - t0.x; ed.view.oy += p.y - t0.y; t0.x = p.x; t0.y = p.y; ed.redrawView(); }
       }
     }
   }, { passive: false });

@@ -3,7 +3,7 @@ import type { Drawing, Entity, Pt } from './model';
 import { insertConns } from './electrical';
 import { planPaths } from './mesh';
 import {
-  dist, mid, polar, polySegs, arcEnds, entIntersections, entBox, entPrims, add, mul, sub, dot, angleOf, angleOnArc,
+  dist, mid, polar, polySegs, arcEnds, entIntersections, entBoxCached, entPrims, add, mul, sub, dot, angleOf, angleOnArc,
   segDist, dimGeometry,
 } from './geom';
 
@@ -115,7 +115,7 @@ export function findSnap(d: Drawing, cursor: Pt, tol: number, modes: Set<SnapKin
   const near: Entity[] = [];
   for (const e of d.ents) {
     if (!d.isVisible(e) || exclude?.has(e.id)) continue;
-    const b = entBox(d, e);
+    const b = entBoxCached(d, e);
     if (cursor.x < b.x1 - tol || cursor.x > b.x2 + tol || cursor.y < b.y1 - tol || cursor.y > b.y2 + tol) continue;
     near.push(e);
     if (near.length > 400) break;

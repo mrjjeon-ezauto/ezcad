@@ -138,6 +138,9 @@ export class Drawing {
     return lt;
   }
   private nextId = 1;
+  /** Bumped on every change (and every full redraw): render/box caches compare against it. */
+  rev = 0;
+  private layerIdx: { rev: number; arr: Layer[]; len: number; map: Map<string, Layer | undefined> } | null = null;
 
   // ---- layouts (paper space) ----
   layouts: Layout[] = [{ name: '배치1', paper: 'A3', pw: 420, ph: 297, ents: [] }];
@@ -155,6 +158,7 @@ export class Drawing {
     if (this.space) { this.syncLayout(); this.ents = this.modelStash!; this.modelStash = null; }
     if (name) { this.modelStash = this.ents; this.ents = this.layout(name)!.ents; }
     this.space = name;
+    this.rev++;
   }
   /** All entities in every space (for id allocation and searches). */
   allEnts(): Entity[] { this.syncLayout(); return [...this.modelEnts, ...this.layouts.flatMap(l => l.ents)]; }
@@ -164,11 +168,21 @@ export class Drawing {
   add<T extends Entity = Entity>(e: NewEnt<T>): T {
     const ent = { ...e, id: this.newId() } as unknown as T;
     this.ents.push(ent);
+    this.rev++;
     return ent;
   }
 
   layer(name: string): Layer | undefined {
-    return this.layers.find(l => l.name.toUpperCase() === name.toUpperCase());
+    // called for every entity on every redraw: cache the case-insensitive lookup per revision
+    let ix = this.layerIdx;
+    if (!ix || ix.rev !== this.rev || ix.arr !== this.layers || ix.len !== this.layers.length) {
+      ix = this.layerIdx = { rev: this.rev, arr: this.layers, len: this.layers.length, map: new Map() };
+    }
+    if (ix.map.has(name)) return ix.map.get(name);
+    const up = name.toUpperCase();
+    const l = this.layers.find(x => x.name.toUpperCase() === up);
+    ix.map.set(name, l);
+    return l;
   }
 
   ensureLayer(name: string, color: Aci = 7): Layer {
@@ -221,12 +235,17 @@ export class Drawing {
     if (o.ds) this.dimStyles = o.ds;
     if (o.lts) this.ltscale = o.lts;
     this.nextId = this.allEnts().reduce((m, e) => Math.max(m, e.id), 0) + 1;
+    this.rev++;
   }
 
   /** Call before every modifying operation. */
   checkpoint() {
+    this.rev++;
     this.undoStack.push(this.snapshot());
-    if (this.undoStack.length > 200) this.undoStack.shift();
+    // keep undo memory bounded for big drawings (each step is a full snapshot)
+    let total = 0;
+    for (const u of this.undoStack) total += u.length;
+    while (this.undoStack.length > 200 || (this.undoStack.length > 5 && total > UNDO_BUDGET)) total -= this.undoStack.shift()!.length;
     this.redoStack = [];
   }
 
@@ -249,9 +268,13 @@ export class Drawing {
   clearHistory() { this.undoStack = []; this.redoStack = []; }
 
   remove(ids: Set<number>) {
+    this.rev++;
     this.ents = this.ents.filter(e => !ids.has(e.id));
   }
 }
+
+/** Total characters of undo snapshots kept: big drawings keep fewer undo steps (at least 5) instead of filling memory. */
+const UNDO_BUDGET = 200e6;
 
 /** Deep copy an entity and give it a fresh id. */
 export function cloneEnt<T extends Entity>(d: Drawing, e: T): T {
