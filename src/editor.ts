@@ -105,7 +105,8 @@ export class Editor {
     this.ov.picking = !!req.pick;
     return new Promise((resolve, reject) => {
       this.pending = { req, resolve, reject };
-      this.updatePreview();
+      // the drawing's revision changes with every edit (checkpoint/add/remove), so prompts need no full redraw
+      this.updatePreview(true);
     });
   }
 
@@ -177,8 +178,20 @@ export class Editor {
 
   /** Add (or remove) a picked entity; group members (GROUP, TABLE) come along. */
   selectHit(hit: Entity, on: boolean) {
-    const ids = hit.grp ? this.d.ents.filter(e => e.grp === hit.grp).map(e => e.id) : [hit.id];
+    const ids = hit.grp ? this.groupIds(hit.grp) : [hit.id];
     for (const id of ids) if (on) this.ov.selection.add(id); else this.ov.selection.delete(id);
+  }
+
+  /** Members of each group, rebuilt when the drawing changes (window selections pick many members at once). */
+  private groupIndex: { rev: number; ents: Entity[]; map: Map<string, number[]> } | null = null;
+  private groupIds(grp: string): number[] {
+    let gi = this.groupIndex;
+    if (!gi || gi.rev !== this.d.rev || gi.ents !== this.d.ents) {
+      const map = new Map<string, number[]>();
+      for (const e of this.d.ents) if (e.grp) { let a = map.get(e.grp); if (!a) map.set(e.grp, a = []); a.push(e.id); }
+      gi = this.groupIndex = { rev: this.d.rev, ents: this.d.ents, map };
+    }
+    return gi.map.get(grp) ?? [];
   }
 
   pick(p: Pt): Entity | null {

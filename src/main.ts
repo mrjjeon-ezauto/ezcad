@@ -23,6 +23,7 @@ import { initSymbolLibrary, registerSymbolLibraryCommands, symbolPanel } from '.
 import { TABS } from './ribbon';
 import { loadPrefs, optionsDialog, showMenu, closeMenu, type MenuItem } from './options';
 import { PropertiesPalette, hitGrip, gripEdit } from './properties';
+import { editTextInPlace } from './textedit';
 import { registerElectricalCommands, buildPalette, insertSymbol, editAttributes, insertAt } from './elecmds';
 import { initShortcuts, keyMap, keyString } from './shortcuts';
 import * as pdfjs from 'pdfjs-dist';
@@ -213,6 +214,7 @@ async function closeDoc(doc: Doc): Promise<boolean> {
   if (!(await confirmDiscard())) return false;
   const i = docs.indexOf(doc);
   docs.splice(i, 1);
+  doc.d.clearHistory(); // frees its share of the undo memory
   if (!docs.length) docs.push(newDoc());
   cur = undefined as unknown as Doc;
   activate(docs[Math.min(i, docs.length - 1)]);
@@ -871,6 +873,8 @@ setInterval(() => {
   if (!dirty.length) return;
   try {
     const doc = dirty.includes(cur) ? cur : dirty[0];
+    // big drawings do not fit in local storage (about 5 MB): skip instead of stalling on a write that fails
+    if ((doc === cur ? ed.d : doc.d).ents.length > 30000) return;
     localStorage.setItem('ezcad.autosave', JSON.stringify({ name: (doc === cur ? ed.fileName : doc.fileName) ?? '도면', time: Date.now(), dxf: exportDxf(doc === cur ? ed.d : doc.d) }));
   } catch { /* storage full: skip */ }
 }, 30000);
@@ -896,7 +900,7 @@ canvas.addEventListener('mousedown', ev => {
   if (ev.button === 1) {
     ev.preventDefault();
     const now = Date.now();
-    if (prefs.middleDblExtents && now - lastMiddle < 350) { ed.view.zoomExtents(ed.d); ed.redraw(); }
+    if (prefs.middleDblExtents && now - lastMiddle < 350) { ed.view.zoomExtents(ed.d); ed.redrawView(); }
     lastMiddle = now;
     panning = { x, y };
     return;
@@ -1008,7 +1012,11 @@ canvas.addEventListener('dblclick', async ev => {
     ed.ov.activeVp = vp && vp.id !== was ? vp.id : (vp && vp.id === was ? was : null);
     if (ed.ov.activeVp !== was) { ed.ov.selection.clear(); ed.log(ed.ov.activeVp ? '뷰포트 활성: 휠 = 확대/축소, 가운데 버튼 끌기 = 이동. 밖을 더블클릭하면 끝.' : '종이 공간'); ed.redraw(); return; }
   }
-  const e = insertAt(ed, ed.view.toWorld(ev.clientX - r.left, ev.clientY - r.top));
+  const wp = ed.view.toWorld(ev.clientX - r.left, ev.clientY - r.top);
+  // a text: edit it right where it is (AutoCAD in-place editor)
+  const hit = ed.pick(wp);
+  if (hit?.type === 'text' && hit.role !== 'attdef') { ed.cancelWindow(); ed.ov.selection.clear(); ed.onChange(); await editTextInPlace(ed, canvas, hit); return; }
+  const e = insertAt(ed, wp);
   if (e && (e.attrs || ed.d.blocks.get(e.name)?.attdefs?.length)) { ed.ov.selection.clear(); await editAttributes(ed, e); }
 });
 

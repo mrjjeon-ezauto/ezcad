@@ -7,6 +7,7 @@ import {
   dist, angleOf, polar, sub, add, mul, dot, len, cross, normAng, TAU, matTranslate, matRotate, matScale, matMirror,
   transformEnt, type Mat, entIntersections, rayHits, lineLine, arcSweep, insertMatrix, pt, fmtNum, mid,
 } from './geom';
+import { attrTextEnts } from './electrical';
 
 export type Cmd = (ed: Editor) => Promise<void>;
 
@@ -568,7 +569,7 @@ export function explodeEnt(ed: Editor, e: Entity): Entity[] | null {
       if (c.layer === '0') c.layer = e.layer;
       if (c.color === 0) c.color = e.color;
       return c;
-    });
+    }).concat(attrTextEnts(ed.d, e));
   }
   return null;
 }
@@ -636,22 +637,22 @@ const ZOOM: Cmd = async ed => {
   const r = await ed.getPoint('창의 구석 지정 또는', undefined, undefined, ['범위(E)', '윈도우(W)']);
   if (r === null) return;
   if (typeof r === 'string') {
-    if (r.toUpperCase().startsWith('E') || r.startsWith('범위')) { ed.view.zoomExtents(ed.d); ed.redraw(); return; }
+    if (r.toUpperCase().startsWith('E') || r.startsWith('범위')) { ed.view.zoomExtents(ed.d); ed.redrawView(); return; }
     const a = await ed.getPoint('첫 번째 구석');
     if (!a || typeof a === 'string') return;
     const b = await ed.getPoint('반대 구석', a);
     if (!b || typeof b === 'string') return;
     ed.view.zoomBox({ x1: Math.min(a.x, b.x), y1: Math.min(a.y, b.y), x2: Math.max(a.x, b.x), y2: Math.max(a.y, b.y) }, 0);
-    ed.redraw();
+    ed.redrawView();
     return;
   }
   const b = await ed.getPoint('반대 구석', r);
   if (!b || typeof b === 'string') return;
   ed.view.zoomBox({ x1: Math.min(r.x, b.x), y1: Math.min(r.y, b.y), x2: Math.max(r.x, b.x), y2: Math.max(r.y, b.y) }, 0);
-  ed.redraw();
+  ed.redrawView();
 };
 
-const ZOOM_E: Cmd = async ed => { ed.view.zoomExtents(ed.d); ed.redraw(); };
+const ZOOM_E: Cmd = async ed => { ed.view.zoomExtents(ed.d); ed.redrawView(); };
 const UNDO: Cmd = async ed => { if (ed.d.undo()) { ed.ov.selection.clear(); ed.log('명령취소'); ed.modified(); } else ed.log('취소할 작업이 없습니다.'); };
 const REDO: Cmd = async ed => { if (ed.d.redo()) { ed.ov.selection.clear(); ed.log('명령복구'); ed.modified(); } else ed.log('복구할 작업이 없습니다.'); };
 
@@ -677,7 +678,7 @@ const CHPROP: Cmd = async ed => {
 };
 
 // ---------------- registry ----------------
-export interface CmdDef { name: string; ko: string; fn: Cmd; aliases: string[] }
+export interface CmdDef { name: string; ko: string; fn: Cmd; aliases: string[]; /** only changes the view (zoom, pan, inquiry): no full redraw afterwards */ viewOnly?: boolean }
 
 export const COMMANDS: CmdDef[] = [
   { name: 'LINE', ko: '선', fn: LINE, aliases: ['L'] },
@@ -706,8 +707,8 @@ export const COMMANDS: CmdDef[] = [
   { name: 'CHPROP', ko: '특성 변경', fn: CHPROP, aliases: ['CH'] },
   { name: 'DIST', ko: '거리', fn: DIST, aliases: ['DI'] },
   { name: 'ID', ko: '좌표', fn: ID, aliases: [] },
-  { name: 'ZOOM', ko: '줌', fn: ZOOM, aliases: ['Z'] },
-  { name: 'ZOOMEXTENTS', ko: '전체 보기', fn: ZOOM_E, aliases: ['ZE'] },
+  { name: 'ZOOM', ko: '줌', fn: ZOOM, aliases: ['Z'], viewOnly: true },
+  { name: 'ZOOMEXTENTS', ko: '전체 보기', fn: ZOOM_E, aliases: ['ZE'], viewOnly: true },
   { name: 'UNDO', ko: '명령취소', fn: UNDO, aliases: ['U'] },
   { name: 'REDO', ko: '명령복구', fn: REDO, aliases: [] },
 ];
@@ -737,7 +738,7 @@ export async function runCommand(ed: Editor, def: CmdDef) {
     ed.ov.preview = [];
     ed.onPrompt('명령:');
     ed.onChange();
-    ed.redraw();
+    if (def.viewOnly) ed.redrawView(); else ed.redraw();
   }
 }
 

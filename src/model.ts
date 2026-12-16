@@ -39,7 +39,11 @@ export interface InsertEnt extends Base {
   type: 'insert'; name: string; p: Pt; sx: number; sy: number; rot: number;
   /** Attribute values by tag (e.g. TAG, SPEC). */
   attrs?: Record<string, string>;
+  /** Where each attribute value sits, in block coordinates (attributes read from DWG/DXF files). */
+  atts?: AttGeom[];
 }
+/** Placement of one attribute of an insert, relative to the block (moves, rotates and scales with the insert). */
+export interface AttGeom { tag: string; p: Pt; h: number; rot: number; align: 0 | 1 | 2; hidden?: boolean; style?: string }
 export interface PointEnt extends Base { type: 'point'; p: Pt }
 /** Ellipse: center, major axis vector, ratio minor/major, param range. */
 export interface EllipseEnt extends Base { type: 'ellipse'; c: Pt; major: Pt; ratio: number; t1: number; t2: number }
@@ -241,18 +245,20 @@ export class Drawing {
   /** Call before every modifying operation. */
   checkpoint() {
     this.rev++;
-    this.undoStack.push(this.snapshot());
-    // keep undo memory bounded for big drawings (each step is a full snapshot)
-    let total = 0;
-    for (const u of this.undoStack) total += u.length;
-    while (this.undoStack.length > 200 || (this.undoStack.length > 5 && total > UNDO_BUDGET)) total -= this.undoStack.shift()!.length;
+    this.push(this.undoStack, this.snapshot());
+    // keep undo memory bounded for big drawings (each step is a full snapshot); the budget is shared by all open drawings
+    while (this.undoStack.length > 200 || (this.undoStack.length > 3 && undoChars > UNDO_BUDGET)) this.drop(this.undoStack.shift()!);
+    this.redoStack.forEach(s => this.drop(s));
     this.redoStack = [];
   }
+  private push(st: string[], s: string) { st.push(s); undoChars += s.length; }
+  private drop(s: string) { undoChars -= s.length; }
 
   undo(): boolean {
     const s = this.undoStack.pop();
     if (!s) return false;
-    this.redoStack.push(this.snapshot());
+    this.drop(s);
+    this.push(this.redoStack, this.snapshot());
     this.restore(s);
     return true;
   }
@@ -260,12 +266,14 @@ export class Drawing {
   redo(): boolean {
     const s = this.redoStack.pop();
     if (!s) return false;
-    this.undoStack.push(this.snapshot());
+    this.drop(s);
+    this.push(this.undoStack, this.snapshot());
     this.restore(s);
     return true;
   }
 
-  clearHistory() { this.undoStack = []; this.redoStack = []; }
+  /** Forget undo/redo (also call when a drawing is closed, to free its share of the undo budget). */
+  clearHistory() { [...this.undoStack, ...this.redoStack].forEach(s => this.drop(s)); this.undoStack = []; this.redoStack = []; }
 
   remove(ids: Set<number>) {
     this.rev++;
@@ -273,8 +281,10 @@ export class Drawing {
   }
 }
 
-/** Total characters of undo snapshots kept: big drawings keep fewer undo steps (at least 5) instead of filling memory. */
+/** Characters of undo snapshots kept over all open drawings: big drawings keep fewer undo steps (at least 3)
+ *  instead of filling memory. */
 const UNDO_BUDGET = 200e6;
+let undoChars = 0;
 
 /** Deep copy an entity and give it a fresh id. */
 export function cloneEnt<T extends Entity>(d: Drawing, e: T): T {

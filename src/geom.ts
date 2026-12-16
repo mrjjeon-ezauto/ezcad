@@ -234,13 +234,18 @@ export function entBox(d: Drawing, e: Entity): Box {
   return b;
 }
 
-const boxCache = new WeakMap<Entity, { rev: number; d: Drawing; b: Box }>();
+/** Hidden slot on each entity for its cached box (not copied by spread, not saved by JSON). A WeakMap with
+ *  hundreds of thousands of keys makes garbage collection slow in Safari/WebKit (the Mac app). */
+const BOX = Symbol('box');
+type BoxSlot = { rev: number; d: Drawing; b: Box };
 /** entBox, remembered until the drawing changes (d.rev): used by picking, snapping and culling on every mouse move. */
 export function entBoxCached(d: Drawing, e: Entity): Box {
-  const c = boxCache.get(e);
+  const o = e as unknown as Record<symbol, BoxSlot | undefined>;
+  const c = o[BOX];
   if (c && c.rev === d.rev && c.d === d) return c.b;
   const b = entBox(d, e);
-  boxCache.set(e, { rev: d.rev, d, b });
+  if (c) { c.rev = d.rev; c.d = d; c.b = b; }
+  else Object.defineProperty(e, BOX, { value: { rev: d.rev, d, b }, writable: true, enumerable: false, configurable: true });
   return b;
 }
 
@@ -456,4 +461,12 @@ export function dimGeometry(e: DimEnt, st?: { txt: number; asz: number; exo: num
   const val = fmtNum(dimValue(e), st ? st.dec : 2) + (st?.post ?? '');
   const text = e.text && e.text !== '<>' ? e.text.replace('<>', val) : val;
   return { lines, arrows, textPos, rot, text, q1, q2, h };
+}
+
+/** Inverse of an affine matrix (identity if it cannot be inverted). */
+export function matInvert(m: Mat): Mat {
+  const det = m[0] * m[3] - m[1] * m[2];
+  if (Math.abs(det) < 1e-300) return [...IDENT] as Mat;
+  const a = m[3] / det, b = -m[1] / det, c = -m[2] / det, dd = m[0] / det;
+  return [a, b, c, dd, -(a * m[4] + c * m[5]), -(b * m[4] + dd * m[5])];
 }

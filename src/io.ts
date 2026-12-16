@@ -1,7 +1,7 @@
 // File import (DWG/DXF via LibreDWG WASM) and DXF export (AutoCAD R12 ASCII).
 import { LINETYPES, LT_NAMES } from './styles';
-import { Drawing, BYLAYER, type Entity, type Pt, type Block, type Layout } from './model';
-import { TAU, normAng, polar, dimGeometry, ellipsePoints, insertMatrix, transformEnt, apply } from './geom';
+import { Drawing, BYLAYER, type Entity, type Pt, type Block, type Layout, type InsertEnt, type AttGeom, type TextEnt } from './model';
+import { TAU, normAng, polar, dimGeometry, ellipsePoints, insertMatrix, transformEnt, apply, matInvert } from './geom';
 import { Dwg_File_Type, Dwg_Object_Type, LibreDwg } from '@mlightcad/libredwg-web';
 import { insertAttrTexts, symbolByKind, ensureSymbolBlock, ensureTitleBlock } from './electrical';
 import { weld, featureEdges, groupFaces } from './mesh';
@@ -180,9 +180,17 @@ function convertEnt(e: Any, rep: ImportReport): Entity[] {
       const attrs: Record<string, string> = {};
       for (const a of e.attribs || []) if (a.tag) attrs[String(a.tag).toUpperCase()] = a.text?.text ?? '';
       if (Object.keys(attrs).length) (ins as Entity & { attrs?: Record<string, string> }).attrs = attrs;
-      // EZCAD symbols draw their attributes from the block definition; other blocks keep them as plain text
+      // EZCAD symbols draw their attributes from the block definition; other blocks keep where each value sits
+      // (world placement here; made relative to the block once all blocks are read: localizeAtts)
       if (/^EZ_/i.test(e.name || '')) return out;
-      for (const a of e.attribs || []) { if ((a.flags ?? 0) & 1) continue; const t = textEnt({ layer: a.layer || base.layer, color: a.colorIndex ?? BYLAYER }, a.text); if (t) out.push(t); }
+      const atts: AttGeom[] = [];
+      for (const a of e.attribs || []) {
+        if (!a.tag) continue;
+        const t = textEnt({ layer: a.layer || base.layer, color: a.colorIndex ?? BYLAYER }, a.text);
+        if (!t || t.type !== 'text') continue;
+        atts.push({ tag: String(a.tag).toUpperCase(), p: fx(t.p), h: t.h, rot: t.rot, align: t.align, ...((a.flags ?? 0) & 1 ? { hidden: true } : {}), ...(t.style ? { style: t.style } : {}) });
+      }
+      if (atts.length) (ins as InsertEnt).atts = atts;
       return out;
     }
     case 'DIMENSION':
@@ -256,8 +264,25 @@ export async function importBytes(bytes: Uint8Array, kind: 'dwg' | 'dxf', wasmDi
   if (raw === undefined) throw new Error('파일을 읽을 수 없습니다.');
   let db: Any;
   const xrefs = new Map<string, string>();
+  const groupOf = new Map<string, string>();
   try {
     db = lib.convert(raw as Any);
+    // groups (GROUP): members select together, as in AutoCAD
+    try {
+      let n = 0;
+      for (const g of lib.dwg_getall_object_by_type(raw as Any, Dwg_Object_Type.DWG_TYPE_GROUP)) {
+        n++;
+        const val = (f: string) => { const r = lib.dwg_dynapi_entity_value(g as Any, f) as Any; return r?.success ? r.data : undefined; };
+        if (val('selectable') === 0) continue;
+        const count = Number(val('num_groups') ?? 0), ptr = val('groups');
+        if (!count || !ptr) continue;
+        const name = String(val('name') || '') || `*A${n}`;
+        for (const r of lib.dwg_ptr_to_object_ref_ptr_array(ptr, count)) {
+          const h = lib.dwg_ref_get_absref(r);
+          if (h != null && !groupOf.has(h.toString(16).toUpperCase())) groupOf.set(h.toString(16).toUpperCase(), name);
+        }
+      }
+    } catch { /* files without groups */ }
     // external references: block headers that carry a path
     try {
       for (const tio of lib.dwg_getall_object_by_type(raw as Any, Dwg_Object_Type.DWG_TYPE_BLOCK_HEADER)) {
@@ -270,7 +295,8 @@ export async function importBytes(bytes: Uint8Array, kind: 'dwg' | 'dxf', wasmDi
   } finally { try { lib.dwg_free(raw as Any); } catch { /* ignore */ } }
   const paper = kind === 'dxf' ? scanDxfPaper(new TextDecoder().decode(bytes)) : undefined;
   if (kind === 'dxf') for (const [n, p] of scanDxfXrefs(new TextDecoder().decode(bytes))) if (!xrefs.has(n)) xrefs.set(n, p);
-  const d = fromDatabase(db, paper);
+  const d = fromDatabase(db, paper, groupOf);
+  localizeAtts(d);
   if (kind === 'dxf') {
     // (plot settings texts are taken out after the meshes below)
     // replace the meshes LibreDWG could not read with our own parse
@@ -383,7 +409,7 @@ function mviewXdata(e: Any): { vh: number; vc: Pt } | null {
 
 let lastReport: ImportReport = { imported: 0, skipped: {} };
 
-export function fromDatabase(db: Any, dxfPaper?: { flags: boolean[]; limmax?: Pt }): Drawing {
+export function fromDatabase(db: Any, dxfPaper?: { flags: boolean[]; limmax?: Pt }, groupOf?: Map<string, string>): Drawing {
   const d = new Drawing();
   const rep: ImportReport = { imported: 0, skipped: {} };
   const iu = db.header?.INSUNITS;
@@ -402,7 +428,15 @@ export function fromDatabase(db: Any, dxfPaper?: { flags: boolean[]; limmax?: Pt
   for (const b of db.tables?.BLOCK_RECORD?.entries || []) {
     if (/^\*(Model|Paper)_Space/i.test(b.name)) continue;
     const blk: Block = { name: b.name, base: P(b.basePoint), ents: [] };
-    for (const e of b.entities || []) for (const c of convertEnt(e, rep)) { c.id = d.newId(); blk.ents.push(c); }
+    for (const e of b.entities || []) for (const c of convertEnt(e, rep)) {
+      if (c.type === 'text' && c.role === 'attdef') {
+        // attribute definitions belong to the block (shown through each insert's values), not drawn as text
+        const t = c as TextEnt & { tag?: string; prompt?: string; def?: string; hidden?: boolean };
+        (blk.attdefs ??= []).push({ tag: String(t.tag ?? t.text).toUpperCase(), prompt: t.prompt || String(t.tag ?? ''), p: t.p, h: t.h, align: t.align, def: t.def ?? '', hidden: t.hidden });
+        continue;
+      }
+      c.id = d.newId(); blk.ents.push(c);
+    }
     d.blocks.set(b.name, blk);
   }
   // EZCAD electrical symbols / title block: rebuild definitions (attribute definitions, terminals)
@@ -461,8 +495,10 @@ export function fromDatabase(db: Any, dxfPaper?: { flags: boolean[]; limmax?: Pt
       if (L && e.type === 'VIEWPORT' && !firstVp.has(L)) { firstVp.add(L); continue; } // the layout's own paper viewport
       if (!L && e.type === 'VIEWPORT') continue;
     }
+    const grp = groupOf?.size ? groupOf.get(String(e.handle ?? '').toUpperCase()) : undefined;
     for (const c of convertEnt(e, rep)) {
       c.id = d.newId();
+      if (grp) c.grp = grp;
       target.push(c);
       rep.imported++;
       d.ensureLayer(c.layer);
@@ -565,8 +601,10 @@ function writeEnt(w: W, d: Drawing, e: Entity) {
     case 'insert':
       w.g(0, 'INSERT'); common(); w.g(2, safeName(e.name));
       {
-        const atts = d.blocks.get(e.name)?.attdefs;
-        const hasAtts = !!(atts?.length && e.attrs);
+        const defs = d.blocks.get(e.name)?.attdefs;
+        // tags to write: the block's attribute definitions, or the placements read with the insert
+        const atts = e.atts?.length ? e.atts.map(a => ({ tag: a.tag, p: a.p, h: a.h, align: a.align })) : defs;
+        const hasAtts = !!(atts?.length && e.attrs && d.blocks.get(e.name));
         if (hasAtts) w.g(66, 1);
         w.pt(e.p);
         if (e.sx !== 1) w.g(41, e.sx); if (e.sy !== 1) w.g(42, e.sy); if (e.rot) w.g(50, deg(e.rot));
@@ -578,6 +616,7 @@ function writeEnt(w: W, d: Drawing, e: Entity) {
             const t = shown.find(x => x.tag === a.tag);
             const p = t?.p ?? apply(m, a.p);
             w.g(0, 'ATTRIB'); common(); w.pt(p); w.g(40, t?.h ?? a.h); w.g(1, dxfStr(e.attrs![a.tag] ?? '')); w.g(2, safeName(a.tag)); w.g(70, t ? 0 : 1);
+            if (t?.rot) w.g(50, deg(t.rot));
             const al = t?.align ?? a.align;
             if (al) { w.g(72, al); w.pt(p, 11); }
           }
@@ -766,3 +805,20 @@ function exportDxfRaw(d: Drawing): string {
 
 function transformForExport(e: Entity, m: ReturnType<typeof insertMatrix>) { transformEnt(e, m); }
 
+
+/** Imported attribute placements are in world coordinates: make them relative to their block (so they follow the insert). */
+function localizeAtts(d: Drawing) {
+  const fix = (ents: Entity[]) => {
+    for (const e of ents) {
+      if (e.type !== 'insert' || !e.atts?.length) continue;
+      const b = d.blocks.get(e.name);
+      if (!b) { delete e.atts; continue; }
+      const inv = matInvert(insertMatrix(e, b.base));
+      const s = Math.sqrt(Math.abs(e.sx * e.sy)) || 1;
+      e.atts = e.atts.map(a => ({ ...a, p: apply(inv, a.p), h: a.h / s, rot: a.rot - e.rot }));
+    }
+  };
+  fix(d.modelEnts);
+  for (const L of d.layouts) fix(L.ents);
+  for (const b of d.blocks.values()) fix(b.ents);
+}

@@ -2,6 +2,7 @@
 import { SNAP_LABELS } from './snap';
 import { ltPattern, fontCss, type TextStyle } from './styles';
 import { insertAttrTexts } from './electrical';
+import { buildWorldCache, drawWorldCache, type WorldCache } from './worldcache';
 import type { Drawing, Entity, Pt } from './model';
 import { aciToCss } from './aci';
 import { planPaths, bounds } from './mesh';
@@ -57,6 +58,8 @@ export class View {
   private sceneD: Drawing | null = null;
   private sceneKey = '';
   private sceneView = { ox: 0, oy: 0, scale: 1 };
+  /** World-coordinate display list of the drawing (rebuilt when the drawing changes). */
+  private wc: WorldCache | null = null;
   /** How long the last full picture took (ms): fast drawings rebuild at once while panning. */
   private buildMs = 0;
   private rebuildTimer = 0;
@@ -120,6 +123,7 @@ export class View {
     this.last = { d, ov };
     const c = this.ctx = this.screenCtx;
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    c.setLineDash([]); c.globalAlpha = 1; c.lineWidth = 1;
     const key = [d.rev, this.w, this.h, this.dpr, this.bg, this.grid, this.gridSpacing, this.showWipeFrame, d.space, ov.activeVp ?? '', d.ltscale].join('|');
     const sameData = this.scene && this.sceneD === d && this.sceneKey === key;
     const sv = this.sceneView;
@@ -135,7 +139,7 @@ export class View {
         if (!this.last) return;
         this.sceneKey = '';
         this.render(this.last.d, this.last.ov);
-      }, 140);
+      }, 90);
     } else {
       if (!sameData || !sameView) this.buildScene(d, ov, key);
       c.setTransform(1, 0, 0, 1, 0, 0);
@@ -188,7 +192,15 @@ export class View {
     const L = d.layout(d.space);
     if (L) this.drawPaper(d, L.pw, L.ph, ov);
     else if (this.grid) this.drawGrid();
-    this.drawnCount = this.drawVisible(d, d.ents, IDENT, this.toWorld(0, this.h), this.toWorld(this.w, 0));
+    const lo = this.toWorld(0, this.h), hi = this.toWorld(this.w, 0);
+    if (!L && (!this.wc || this.wc.d !== d || this.wc.rev !== d.rev)) this.wc = buildWorldCache(d);
+    if (!L && this.wc) {
+      this.drawnCount = drawWorldCache(this.wc, {
+        ctx: c, dpr: this.dpr, scale: this.scale, ox: this.ox, oy: this.oy,
+        drawItem: it => this.drawEnt(d, it.e, it.m, it.pc, null, 0, it.lt),
+      }, lo, hi);
+      c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    } else this.drawnCount = this.drawVisible(d, d.ents, IDENT, lo, hi);
     this.ctx = this.screenCtx;
     this.sceneD = d;
     this.sceneKey = key;
@@ -368,7 +380,7 @@ export class View {
         const mm = matMul(m, insertMatrix(e, b.base));
         for (const be of b.ents) this.drawEnt(d, be, mm, aci, mode, depth + 1, ltName);
         c.setLineDash([]);
-        if (e.attrs) for (const t of insertAttrTexts(d, e)) this.drawText(t.p, t.h, 0, t.text, t.align, m);
+        if (e.attrs) for (const t of insertAttrTexts(d, e)) this.drawText(t.p, t.h, t.rot ?? 0, t.text, t.align, m, t.style ? d.textStyle(t.style) : undefined);
         break;
       }
       case 'dim': {

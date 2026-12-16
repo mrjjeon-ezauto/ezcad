@@ -140,7 +140,7 @@ function flattenEnts(d: Drawing, ents: Entity[], M: Mat, paperLt: boolean): { pa
         if (!b || depth > 8) break;
         const mm = matMul(m, insertMatrix(e, b.base));
         for (const be of b.ents) walk(be, mm, color, depth + 1, ltName);
-        if (e.attrs) for (const t of insertAttrTexts(d, e)) T(t.p, t.h, 0, t.text, t.align);
+        if (e.attrs) for (const t of insertAttrTexts(d, e)) T(t.p, t.h, t.rot ?? 0, t.text, t.align);
         break;
       }
       case 'dim': {

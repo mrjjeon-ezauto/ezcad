@@ -155,8 +155,20 @@ export function coilTags(d: Drawing): string[] {
 }
 
 /** Visible attribute texts of an insert in world coordinates (kept horizontal for readability). */
-export function insertAttrTexts(d: Drawing, e: InsertEnt): { tag: string; p: Pt; h: number; text: string; align: 0 | 1 | 2 }[] {
+export function insertAttrTexts(d: Drawing, e: InsertEnt): { tag: string; p: Pt; h: number; text: string; align: 0 | 1 | 2; rot?: number; style?: string }[] {
   const b = d.blocks.get(e.name);
+  if (b && e.atts?.length && e.attrs) {
+    // attributes read from a DWG/DXF file: each value where it was placed, following the insert
+    const m = insertMatrix(e, b.base);
+    const s = Math.sqrt(Math.abs(e.sx * e.sy));
+    const out: { tag: string; p: Pt; h: number; text: string; align: 0 | 1 | 2; rot?: number; style?: string }[] = [];
+    for (const a of e.atts) {
+      const v = e.attrs[a.tag];
+      if (a.hidden || !v) continue;
+      out.push({ tag: a.tag, p: apply(m, a.p), h: a.h * s, text: v, align: a.align, rot: a.rot + e.rot, style: a.style });
+    }
+    return out;
+  }
   if (!b?.attdefs || !e.attrs) return [];
   const m = insertMatrix(e, b.base);
   const s = Math.sqrt(Math.abs(e.sx * e.sy));
@@ -181,7 +193,7 @@ export function insertAttrTexts(d: Drawing, e: InsertEnt): { tag: string; p: Pt;
 
 /** Attribute values as text entities (for drawing, plotting and export). */
 export function attrTextEnts(d: Drawing, e: InsertEnt): TextEnt[] {
-  return insertAttrTexts(d, e).map(t => ({ id: -1, type: 'text', layer: e.layer, color: e.color, p: t.p, h: t.h, rot: 0, text: t.text, align: t.align }));
+  return insertAttrTexts(d, e).map(t => ({ id: -1, type: 'text', layer: e.layer, color: e.color, p: t.p, h: t.h, rot: t.rot ?? 0, text: t.text, align: t.align, ...(t.style ? { style: t.style } : {}) }));
 }
 
 /** Connection points of a symbol insert in world coordinates. */
