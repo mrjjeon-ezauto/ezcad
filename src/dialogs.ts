@@ -26,7 +26,7 @@ export interface PlotDialogResult {
   /** pdf = save a PDF file, print = send to `printer`, open = open in the system PDF viewer, preview = show a preview first */
   action: 'pdf' | 'print' | 'open' | 'preview';
   printer: string; copies: number;
-  paper: string; landscape: boolean; area: 'extents' | 'display' | 'window' | 'frame' | 'multi' | 'frames';
+  paper: string; landscape: boolean; area: 'extents' | 'display' | 'window' | 'frame' | 'multi' | 'frames' | 'saved';
   scale: 'fit' | number; mono: boolean; lineWidth: number; center: boolean;
   style: 'mono' | 'color' | 'gray'; offset: [number, number];
 }
@@ -34,13 +34,19 @@ export interface PlotDialogResult {
 const PLOT_KEY = 'ezcad.plot';
 
 export const PRINTER_PDF = '__pdf__', PRINTER_VIEWER = '__viewer__';
-export function plotDialog(printers: { name: string; default: boolean }[], desktop: boolean): Promise<PlotDialogResult | null> {
-  const s = JSON.parse(localStorage.getItem(PLOT_KEY) || '{}');
+/** Plot settings saved in a drawing: the dialog values and the plotted areas in order. */
+export interface SavedPlot { r: PlotDialogResult; areas?: { x1: number; y1: number; x2: number; y2: number; label?: string; paper?: string; landscape?: boolean; scale?: 'fit' | number }[] }
+export function plotDialog(printers: { name: string; default: boolean }[], desktop: boolean, saved?: SavedPlot | null): Promise<PlotDialogResult | null> {
+  const s = saved?.r ? { ...saved.r, area: saved.areas?.length ? 'saved' : saved.r.area } : JSON.parse(localStorage.getItem(PLOT_KEY) || '{}');
+  const missing = saved?.r && !saved.r.printer.startsWith('__') && !printers.some(p => p.name === saved.r.printer) ? saved.r.printer : '';
   const paper = s.paper || 'A3';
   const esc = (t: string) => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
   const lastPrinter: string = s.printer && (s.printer.startsWith('__') || printers.some(p => p.name === s.printer)) ? s.printer : printers.find(p => p.default)?.name ?? PRINTER_PDF;
+  const nAreas = saved?.areas?.length ?? 0;
   const { box, close } = modal(`
     <h3>출력 (PLOT)</h3>
+    ${saved?.r ? `<p class="hint">이 도면에 저장된 지난번 출력 설정을 불러왔습니다. 필요한 것만 바꾸세요.</p>` : ''}
+    ${missing ? `<p class="hint warn">도면에 저장된 프린터 "${esc(missing)}" 가 이 컴퓨터에 없습니다. 프린터만 다시 고르면 나머지 설정은 그대로 씁니다.</p>` : ''}
     <div class="form">
       <label>프린터/플로터<select name="printer">
         <option value="${PRINTER_PDF}">PDF 파일로 저장 (EZCAD PDF)</option>
@@ -52,12 +58,13 @@ export function plotDialog(printers: { name: string; default: boolean }[], deskt
       <label>용지 크기<select name="paper">${Object.keys(PAPERS).map(p => `<option ${p === paper ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
       <label>방향<select name="orient"><option value="L">가로</option><option value="P" ${s.landscape === false ? 'selected' : ''}>세로</option></select></label>
       <label>출력 영역<select name="area">
+        ${nAreas ? `<option value="saved" selected>지난번 출력 영역 그대로 (${nAreas}장)</option>` : ''}
         <option value="extents">범위 (전체 도면)</option>
-        <option value="display" ${s.area === 'display' ? 'selected' : ''}>현재 화면</option>
-        <option value="window" ${s.area === 'window' ? 'selected' : ''}>윈도우 (두 점 지정)</option>
-        <option value="frame" ${s.area === 'frame' ? 'selected' : ''}>도곽 선택 (도곽 안을 클릭)</option>
-        <option value="multi" ${s.area === 'multi' ? 'selected' : ''}>여러 윈도우 (차례로 지정 → 순서대로 출력)</option>
-        <option value="frames" ${s.area === 'frames' ? 'selected' : ''}>도면 안의 모든 도곽 (자동 찾기 → 한 번에 출력)</option></select></label>
+        <option value="display" ${s.area === 'display' && !nAreas ? 'selected' : ''}>현재 화면</option>
+        <option value="window" ${s.area === 'window' && !nAreas ? 'selected' : ''}>윈도우 (두 점 지정)</option>
+        <option value="frame" ${s.area === 'frame' && !nAreas ? 'selected' : ''}>도곽 선택 (도곽 안을 클릭)</option>
+        <option value="multi" ${s.area === 'multi' && !nAreas ? 'selected' : ''}>여러 윈도우 (차례로 지정 → 순서대로 출력)</option>
+        <option value="frames" ${s.area === 'frames' && !nAreas ? 'selected' : ''}>도면 안의 모든 도곽 (자동 찾기 → 한 번에 출력)</option></select></label>
       <label>축척<select name="scale">
         <option value="fit">용지에 맞춤</option>
         ${[1, 2, 5, 10, 20, 25, 50, 100, 200].map(n => `<option value="${n}" ${String(s.scale) === String(n) ? 'selected' : ''}>1 : ${n}</option>`).join('')}

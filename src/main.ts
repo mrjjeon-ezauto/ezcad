@@ -12,7 +12,7 @@ import { BYLAYER, Drawing, type ViewportEnt, type Entity } from './model';
 import { importBytes, exportDxf } from './io';
 import { plotPdf, extents, findFrames, type PlotOptions, type Frame } from './plot';
 import { importPdfPage, pdfPageCount } from './pdfimport';
-import { plotDialog, shortcutDialog, PRINTER_PDF } from './dialogs';
+import { plotDialog, shortcutDialog, PRINTER_PDF, type SavedPlot } from './dialogs';
 import { sheetListDialog, runSheets, type Sheet } from './plotui';
 import { registerClipboardCommands } from './clipboard';
 import { registerMoreCommands } from './commands2';
@@ -362,7 +362,8 @@ registerCommand({
 async function plotCommand() {
   const printers = await listPrinters();
   for (;;) {
-    const r = await plotDialog(printers, isTauri && !isMobile);
+    const saved = ed.d.plotSet as SavedPlot | null;
+    const r = await plotDialog(printers, isTauri && !isMobile, saved);
     if (!r) return;
     const lay = ed.d.layout(ed.d.space);
     const base = (ed.fileName ?? '도면1').replace(/\.(dwg|dxf|pdf)$/i, '');
@@ -373,6 +374,10 @@ async function plotCommand() {
     if (lay) {
       sheets = [{ label: `배치 ${lay.name}`, on: true, page: { d: ed.d, o: { paper: lay.paper, landscape: lay.pw > lay.ph, size: [lay.pw, lay.ph], area: { x1: 0, y1: 0, x2: lay.pw, y2: lay.ph }, scale: 1, ...style, margin: 0, center: false } } }];
       ed.log(`배치 "${lay.name}" 를 ${lay.paper} (${lay.pw}×${lay.ph}mm) 1:1 로 출력합니다.`);
+    } else if (r.area === 'saved' && saved?.areas?.length) {
+      // same areas as last time; paper / scale follow the dialog unless the area came from a frame
+      sheets = saved.areas.map((a, i) => ({ label: a.label ?? `영역 ${i + 1}`, on: true, page: { d: ed.d, o: pageFor({ x1: a.x1, y1: a.y1, x2: a.x2, y2: a.y2 },
+        a.paper && r.paper === saved.r.paper ? a.paper : r.paper, a.landscape !== undefined && r.paper === saved.r.paper && r.landscape === saved.r.landscape ? a.landscape : r.landscape, r.scale) } }));
     } else if (r.area === 'extents') sheets = [{ label: '범위', on: true, page: { d: ed.d, o: pageFor(extents(ed.d)) } }];
     else if (r.area === 'display') {
       const a = ed.view.toWorld(0, ed.view.h), b = ed.view.toWorld(ed.view.w, 0);
@@ -401,6 +406,13 @@ async function plotCommand() {
       sheets = sl.sheets; printer = sl.printer; copies = sl.copies; preview = preview || sl.action === 'preview';
     }
     const res = await runSheets(sheets, printer, copies, preview, base, t => ed.log(t));
+    if (res === 'done') {
+      // remember everything in the drawing (saved with the file, like an AutoCAD page setup)
+      const keepAreas = !lay && r.area !== 'extents' && r.area !== 'display';
+      ed.d.plotSet = { r: { ...r, printer, copies, action: 'print' }, ...(keepAreas ? { areas: sheets.map(sh => ({ ...sh.page.o.area, label: sh.label, paper: String(sh.page.o.paper), landscape: sh.page.o.landscape, scale: sh.page.o.scale })) } : {}) } as unknown as Record<string, unknown>;
+      ed.modified();
+      ed.log('출력 설정을 이 도면에 저장했습니다. 도면을 저장하면 다음에 열 때도 그대로 불러옵니다.');
+    }
     if (res !== 'back') return;
   }
 }
@@ -471,8 +483,10 @@ async function publishCommand() {
     const prev = d.space;
     d.setSpace(null);
     try {
+      const sv = d.plotSet as SavedPlot | null;
       const frames = findFrames(d);
-      if (frames.length) frames.forEach((f, i) => sheets.push({ label: `${name} · 도곽 ${i + 1}`, on: true, page: { d, space: null, o: { paper: f.paper, landscape: f.landscape, area: f.box, scale: 'fit', ...style, margin: 5, center: true } } }));
+      if (sv?.areas?.length) sv.areas.forEach((a, i) => sheets.push({ label: `${name} · ${a.label ?? `영역 ${i + 1}`} (저장된 설정)`, on: true, page: { d, space: null, o: { paper: a.paper ?? sv.r.paper, landscape: a.landscape ?? sv.r.landscape, area: { x1: a.x1, y1: a.y1, x2: a.x2, y2: a.y2 }, scale: a.scale ?? sv.r.scale, mono: sv.r.mono, style: sv.r.style, lineWidth: sv.r.lineWidth, margin: 5, center: sv.r.center, offset: sv.r.offset } } }));
+      else if (frames.length) frames.forEach((f, i) => sheets.push({ label: `${name} · 도곽 ${i + 1}`, on: true, page: { d, space: null, o: { paper: f.paper, landscape: f.landscape, area: f.box, scale: 'fit', ...style, margin: 5, center: true } } }));
       else if (d.ents.length) sheets.push({ label: `${name} · 모형 범위`, on: true, page: { d, space: null, o: { paper: st.paper ?? 'A3', landscape: st.landscape !== false, area: extents(d), scale: 'fit', ...style, margin: 5, center: true } } });
     } finally { d.setSpace(prev); }
     for (const L of d.layouts) {

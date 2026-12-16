@@ -113,6 +113,8 @@ export class Drawing {
   insunits = 4;
   /** Global linetype scale (LTSCALE). */
   ltscale = 1;
+  /** Last plot settings of this drawing (saved in the file, like an AutoCAD page setup). */
+  plotSet: Record<string, unknown> | null = null;
   /** Linetype for new objects: BYLAYER, BYBLOCK or a name. */
   currentLt = 'BYLAYER';
   textStyles: TextStyle[] = [{ ...DEFAULT_TEXTSTYLE }];

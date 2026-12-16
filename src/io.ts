@@ -272,6 +272,7 @@ export async function importBytes(bytes: Uint8Array, kind: 'dwg' | 'dxf', wasmDi
   if (kind === 'dxf') for (const [n, p] of scanDxfXrefs(new TextDecoder().decode(bytes))) if (!xrefs.has(n)) xrefs.set(n, p);
   const d = fromDatabase(db, paper);
   if (kind === 'dxf') {
+    // (plot settings texts are taken out after the meshes below)
     // replace the meshes LibreDWG could not read with our own parse
     const pf = scanDxfPfaces(new TextDecoder().decode(bytes));
     if (pf.length) {
@@ -281,6 +282,7 @@ export async function importBytes(bytes: Uint8Array, kind: 'dwg' | 'dxf', wasmDi
       for (const e of pf) d.modelEnts.push({ ...e, id: d.newId() });
     }
   }
+  takePlotSet(d);
   for (const [n, p] of xrefs) {
     const b = d.blocks.get(n) ?? [...d.blocks.values()].find(x => x.name.toUpperCase() === n.toUpperCase());
     if (b) { b.xref = { path: p, status: 'unloaded' }; b.ents = []; }
@@ -626,7 +628,40 @@ function writeEnt(w: W, d: Drawing, e: Entity) {
   }
 }
 
+// ---- plot settings stored in the drawing: hidden texts on an off layer (survives DXF and DWG conversion) ----
+export const PLOTSET_LAYER = 'EZCAD_PLOTSET';
+const b64e = (t: string) => { const b = new TextEncoder().encode(t); let s = ''; for (const c of b) s += String.fromCharCode(c); return btoa(s); };
+const b64d = (t: string) => new TextDecoder().decode(Uint8Array.from(atob(t), c => c.charCodeAt(0)));
+/** Pull the plot settings texts out of an imported drawing into d.plotSet. */
+export function takePlotSet(d: Drawing) {
+  const parts: string[] = [];
+  let n = 0;
+  const keep = d.modelEnts.filter(e => {
+    if (e.layer.toUpperCase() !== PLOTSET_LAYER) return true;
+    const m = e.type === 'text' ? /^EZPLOT1\|(\d+)\|(\d+)\|(.*)$/.exec(e.text) : null;
+    if (m) { parts[+m[1]] = m[3]; n = +m[2]; }
+    return false;
+  });
+  if (keep.length !== d.modelEnts.length) d.modelEnts = keep;
+  d.layers = d.layers.filter(l => l.name.toUpperCase() !== PLOTSET_LAYER);
+  if (n && parts.filter(x => x !== undefined).length === n) {
+    try { d.plotSet = JSON.parse(b64d(parts.join(''))); } catch { /* damaged: ignore */ }
+  }
+}
+
 export function exportDxf(d: Drawing): string {
+  if (!d.plotSet) return exportDxfRaw(d);
+  const data = b64e(JSON.stringify(d.plotSet));
+  const chunks = data.match(/.{1,200}/g) ?? [];
+  const added = chunks.map((c, i) => ({ id: d.newId(), type: 'text' as const, layer: PLOTSET_LAYER, color: 7, p: { x: 0, y: -i }, h: 0.1, rot: 0, text: `EZPLOT1|${i}|${chunks.length}|${c}`, align: 0 as const }));
+  const layers = d.layers;
+  const model = d.modelEnts;
+  d.layers = [...layers, { name: PLOTSET_LAYER, color: 8, on: false, locked: false, linetype: 'CONTINUOUS' }];
+  d.modelEnts = [...model, ...added];
+  try { return exportDxfRaw(d); } finally { d.layers = layers; d.modelEnts = model; }
+}
+
+function exportDxfRaw(d: Drawing): string {
   const w = new W();
   // HEADER
   w.g(0, 'SECTION'); w.g(2, 'HEADER');
