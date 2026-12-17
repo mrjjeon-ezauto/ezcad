@@ -229,6 +229,8 @@ export class Drawing {
   /** Touched entities the display list has not seen yet, and entities removed since. */
   prevCache = new Set<Entity>();
   removedCache: Entity[] = [];
+  /** Entities changed by tracked edits that the spatial index (spatial.ts) has not re-filed yet. */
+  spatialChanged = new Set<Entity>();
   /** The entity array the display list was built from (other code replacing the array means: rebuild all). */
   trackedEnts: Entity[] | null = null;
   private tracked = false;
@@ -241,8 +243,10 @@ export class Drawing {
   touch(e: Entity) { this.cur.add(e); }
   /** Is `e` part of the edit in progress (its cached geometry may be out of date)? */
   isTouched(e: Entity) { return this.cur.has(e); }
+  /** Entities the edit in progress may be changing. */
+  touched(): Iterable<Entity> { return this.cur; }
   /** Everything may have changed. */
-  markAll() { this.epoch++; this.rev++; this.prevCache.clear(); this.prevUndo.clear(); this.removedCache = []; }
+  markAll() { this.epoch++; this.rev++; this.prevCache.clear(); this.prevUndo.clear(); this.removedCache = []; this.spatialChanged.clear(); }
   /** Start an edit; `trackedEdit` = its changes are limited to touched entities. Pair with endEdit(). */
   beginEdit(trackedEdit: boolean) {
     if (this.editDepth++ === 0) this.tracked = trackedEdit;
@@ -250,7 +254,7 @@ export class Drawing {
     if (!this.tracked) this.markAll();
   }
   endEdit() {
-    for (const e of this.cur) { this.prevUndo.add(e); this.prevCache.add(e); }
+    for (const e of this.cur) { this.prevUndo.add(e); this.prevCache.add(e); this.spatialChanged.add(e); }
     this.cur.clear();
     if (--this.editDepth <= 0) { this.editDepth = 0; this.tracked = false; }
   }
