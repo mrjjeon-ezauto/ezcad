@@ -275,6 +275,14 @@ export interface CacheTarget {
 }
 
 /** Draw the cached drawing for the world window lo..hi. Returns the number of tiles drawn. */
+/** Number of tiles a picture of lo..hi would draw. */
+export function countWorldTiles(wc: WorldCache, lo: Pt, hi: Pt, scale: number): number {
+  const pad = 4 / scale;
+  let n = 0;
+  for (const t of wc.tiles) if (!(t.box.x1 > hi.x + pad || t.box.x2 < lo.x - pad || t.box.y1 > hi.y + pad || t.box.y2 < lo.y - pad)) n++;
+  return n;
+}
+
 export function drawWorldCache(wc: WorldCache, v: CacheTarget, lo: Pt, hi: Pt): number {
   const c = v.ctx, s = v.scale, pad = 4 / s;
   const vis = wc.tiles.filter(t => !(t.box.x1 > hi.x + pad || t.box.x2 < lo.x - pad || t.box.y1 > hi.y + pad || t.box.y2 < lo.y - pad));

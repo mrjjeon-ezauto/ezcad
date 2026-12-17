@@ -1,83 +1,95 @@
 // Spatial index (uniform grid of entity boxes) for picking and object snap.
 // Without it every mouse move looked at every entity: 25 ms per move on a 270k-entity drawing, ~185 ms at 2.7M.
-// The grid is built once per drawing epoch and updated with the entities a tracked edit touched; anything the
-// change tracking cannot explain (array replaced, entities pushed without add()) rebuilds it.
+// The grid is built once per drawing epoch into flat typed arrays (a few bytes per entity: millions of entities
+// must not cost hundreds of megabytes). Entities changed by tracked edits are filed again in a small overflow
+// list; their old entries stay behind and are filtered out by the box test every query does anyway.
+// Anything the change tracking cannot explain (array replaced, entities pushed without add()) rebuilds it.
 import type { Drawing, Entity } from './model';
 import { entBoxCached, type Box } from './geom';
 
 /** Entities whose box covers more cells than this are kept in a short list checked on every query. */
 const MAX_CELLS = 256;
 
-interface Slot { idx: Index; seq: number; cells: number[] | null }
-const SLOT = Symbol('spatial');
-const slotOf = (e: Entity) => (e as unknown as Record<symbol, Slot | undefined>)[SLOT];
-
+interface Range { i1: number; i2: number; j1: number; j2: number }
 interface Index {
   d: Drawing; epoch: number; arr: Entity[]; len: number;
   x1: number; y1: number; cw: number; ch: number; nx: number; ny: number;
-  cells: Map<number, Entity[]>;
-  big: Set<Entity>;
-  seq: number;
+  /** Cell k holds arr indices items[start[k] .. start[k+1]). */
+  start: Int32Array; items: Int32Array;
+  /** Always-checked entities (huge or without extent). */
+  big: Entity[];
+  /** Entities filed again after edits, by cell. */
+  extra: Map<number, Entity[]>;
+  extraBig: Set<Entity>;
+  extraCount: number;
 }
 
 const indexes = new WeakMap<Drawing, Index>();
 
-function cellRange(ix: Index, b: Box) {
-  const clampX = (v: number) => Math.min(ix.nx - 1, Math.max(0, Math.floor((v - ix.x1) / ix.cw)));
-  const clampY = (v: number) => Math.min(ix.ny - 1, Math.max(0, Math.floor((v - ix.y1) / ix.ch)));
-  return { i1: clampX(b.x1), i2: clampX(b.x2), j1: clampY(b.y1), j2: clampY(b.y2) };
+function cellRange(ix: Index, b: Box): Range {
+  const cx = (v: number) => Math.min(ix.nx - 1, Math.max(0, Math.floor((v - ix.x1) / ix.cw)));
+  const cy = (v: number) => Math.min(ix.ny - 1, Math.max(0, Math.floor((v - ix.y1) / ix.ch)));
+  return { i1: cx(b.x1), i2: cx(b.x2), j1: cy(b.y1), j2: cy(b.y2) };
 }
-
-function insert(ix: Index, e: Entity, seq = ix.seq++) {
-  const b = entBoxCached(ix.d, e);
-  const slot: Slot = { idx: ix, seq, cells: null };
-  Object.defineProperty(e, SLOT, { value: slot, writable: true, enumerable: false, configurable: true });
-  if (!(b.x1 <= b.x2)) { ix.big.add(e); return; } // no extent (empty text...): always checked by its box test
-  const { i1, i2, j1, j2 } = cellRange(ix, b);
-  if ((i2 - i1 + 1) * (j2 - j1 + 1) > MAX_CELLS) { ix.big.add(e); return; }
-  const cells: number[] = [];
-  for (let j = j1; j <= j2; j++) for (let i = i1; i <= i2; i++) {
-    const k = j * ix.nx + i;
-    let c = ix.cells.get(k);
-    if (!c) ix.cells.set(k, c = []);
-    c.push(e);
-    cells.push(k);
-  }
-  slot.cells = cells;
-}
-
-function unlink(ix: Index, e: Entity) {
-  const s = slotOf(e);
-  if (!s || s.idx !== ix) return;
-  if (!s.cells) ix.big.delete(e);
-  else for (const k of s.cells) {
-    const c = ix.cells.get(k);
-    if (!c) continue;
-    const i = c.indexOf(e);
-    if (i >= 0) c.splice(i, 1);
-  }
-  s.idx = null as unknown as Index;
-}
+const tooBig = (r: Range) => (r.i2 - r.i1 + 1) * (r.j2 - r.j1 + 1) > MAX_CELLS;
 
 function build(d: Drawing): Index {
-  const ents = d.ents;
+  const ents = d.ents, n = ents.length;
   let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
-  for (const e of ents) {
-    const b = entBoxCached(d, e);
+  for (let i = 0; i < n; i++) {
+    const b = entBoxCached(d, ents[i]);
     if (!(b.x1 <= b.x2)) continue;
-    if (b.x1 < x1) x1 = b.x1; if (b.y1 < y1) y1 = b.y1;
-    if (b.x2 > x2) x2 = b.x2; if (b.y2 > y2) y2 = b.y2;
+    if (b.x1 < x1) x1 = b.x1;
+    if (b.y1 < y1) y1 = b.y1;
+    if (b.x2 > x2) x2 = b.x2;
+    if (b.y2 > y2) y2 = b.y2;
   }
   if (!(x1 <= x2)) { x1 = y1 = 0; x2 = y2 = 1; }
   const w = Math.max(x2 - x1, 1e-9), h = Math.max(y2 - y1, 1e-9);
   // about 4 entities per cell, cells roughly square
-  const cellsWanted = Math.min(4_000_000, Math.max(256, ents.length / 4));
+  const cellsWanted = Math.min(2_000_000, Math.max(256, n / 4));
   const cs = Math.sqrt((w * h) / cellsWanted) || 1;
-  const nx = Math.max(1, Math.min(4096, Math.ceil(w / cs))), ny = Math.max(1, Math.min(4096, Math.ceil(h / cs)));
-  const ix: Index = { d, epoch: d.epoch, arr: ents, len: ents.length, x1, y1, cw: w / nx, ch: h / ny, nx, ny, cells: new Map(), big: new Set(), seq: 0 };
-  for (const e of ents) insert(ix, e);
+  const nx = Math.max(1, Math.min(2048, Math.ceil(w / cs))), ny = Math.max(1, Math.min(2048, Math.ceil(h / cs)));
+  const ix: Index = {
+    d, epoch: d.epoch, arr: ents, len: n, x1, y1, cw: w / nx, ch: h / ny, nx, ny,
+    start: new Int32Array(nx * ny + 1), items: new Int32Array(0), big: [], extra: new Map(), extraBig: new Set(), extraCount: 0,
+  };
+  // two passes over the boxes: count per cell, then fill the compressed rows
+  const start = ix.start;
+  const rangeOf = (i: number): Range | null => {
+    const b = entBoxCached(d, ents[i]);
+    if (!(b.x1 <= b.x2)) return null;
+    const r = cellRange(ix, b);
+    return tooBig(r) ? null : r;
+  };
+  for (let i = 0; i < n; i++) {
+    const r = rangeOf(i);
+    if (!r) { ix.big.push(ents[i]); continue; }
+    for (let j = r.j1; j <= r.j2; j++) for (let k = r.i1; k <= r.i2; k++) start[j * nx + k + 1]++;
+  }
+  for (let k = 1; k < start.length; k++) start[k] += start[k - 1];
+  const items = ix.items = new Int32Array(start[start.length - 1]);
+  const next = start.slice(0, start.length - 1);
+  for (let i = 0; i < n; i++) {
+    const r = rangeOf(i);
+    if (!r) continue;
+    for (let j = r.j1; j <= r.j2; j++) for (let k = r.i1; k <= r.i2; k++) items[next[j * nx + k]++] = i;
+  }
   d.spatialChanged.clear();
   return ix;
+}
+
+function fileAgain(ix: Index, e: Entity) {
+  const b = entBoxCached(ix.d, e);
+  const r = b.x1 <= b.x2 ? cellRange(ix, b) : null;
+  ix.extraCount++;
+  if (!r || tooBig(r)) { ix.extraBig.add(e); return; }
+  for (let j = r.j1; j <= r.j2; j++) for (let k = r.i1; k <= r.i2; k++) {
+    const key = j * ix.nx + k;
+    let c = ix.extra.get(key);
+    if (!c) ix.extra.set(key, c = []);
+    if (!c.includes(e)) c.push(e);
+  }
 }
 
 /** The index for the drawing's current entity list, brought up to date. */
@@ -85,27 +97,23 @@ function current(d: Drawing): Index {
   let ix = indexes.get(d);
   const changed = d.spatialChanged;
   for (const e of d.touched()) changed.add(e);
-  if (ix && ix.epoch === d.epoch && ix.arr === d.ents) {
-    // entities added by add() inside a tracked edit are in `changed`; anything else appended means: rebuild
-    let added = 0;
-    for (const e of changed) { const s = slotOf(e); if (!s || s.idx !== ix) added++; }
-    if (d.ents.length !== ix.len + added) ix = undefined;
-  } else ix = undefined;
+  if (ix && (ix.epoch !== d.epoch || ix.arr !== d.ents || ix.extraCount > Math.max(50000, ix.len / 8))) ix = undefined;
+  if (ix && d.ents.length !== ix.len) {
+    // entities appended by add() inside tracked edits are in `changed`; anything else appended means: rebuild
+    let ok = d.ents.length > ix.len;
+    for (let i = ix.len; ok && i < d.ents.length; i++) ok = changed.has(d.ents[i]);
+    if (ok) ix.len = d.ents.length; else ix = undefined;
+  }
   if (!ix) { ix = build(d); indexes.set(d, ix); return ix; }
   if (changed.size) {
-    for (const e of changed) {
-      const s = slotOf(e), known = s && s.idx === ix;
-      unlink(ix, e);
-      insert(ix, e, known ? s.seq : ix.seq++); // edited entities keep their place in drawing order
-    }
-    ix.len = d.ents.length;
+    for (const e of changed) fileAgain(ix, e);
     // touched entities may still be moving (edit in progress): keep them for the next query
     for (const e of [...changed]) if (!d.isTouched(e)) changed.delete(e);
   }
   return ix;
 }
 
-/** Entities whose box comes within `tol` of box `b`, in drawing order. */
+/** Entities whose box comes within `tol` of box `b`, in drawing order (by id). */
 export function entsNear(d: Drawing, b: Box, tol = 0): Entity[] {
   const ix = current(d);
   const q: Box = { x1: b.x1 - tol, y1: b.y1 - tol, x2: b.x2 + tol, y2: b.y2 + tol };
@@ -119,9 +127,14 @@ export function entsNear(d: Drawing, b: Box, tol = 0): Entity[] {
     if (eb.x1 <= eb.x2 && (q.x1 > eb.x2 || q.x2 < eb.x1 || q.y1 > eb.y2 || q.y2 < eb.y1)) return;
     out.push(e);
   };
-  if ((i2 - i1 + 1) * (j2 - j1 + 1) > ix.cells.size) { for (const c of ix.cells.values()) c.forEach(take); }
-  else for (let j = j1; j <= j2; j++) for (let i = i1; i <= i2; i++) ix.cells.get(j * ix.nx + i)?.forEach(take);
+  const { start, items, arr } = ix;
+  for (let j = j1; j <= j2; j++) for (let i = i1; i <= i2; i++) {
+    const k = j * ix.nx + i;
+    for (let p = start[k], end = start[k + 1]; p < end; p++) take(arr[items[p]]);
+    ix.extra.get(k)?.forEach(take);
+  }
   ix.big.forEach(take);
-  out.sort((a, c) => slotOf(a)!.seq - slotOf(c)!.seq);
+  ix.extraBig.forEach(take);
+  out.sort((a, c) => a.id - c.id);
   return out;
 }

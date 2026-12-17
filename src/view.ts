@@ -2,7 +2,7 @@
 import { SNAP_LABELS } from './snap';
 import { ltPattern, fontCss, type TextStyle } from './styles';
 import { insertAttrTexts } from './electrical';
-import { buildWorldCache, drawWorldCache, updateWorldCache, type WorldCache } from './worldcache';
+import { buildWorldCache, drawWorldCache, updateWorldCache, countWorldTiles, type WorldCache } from './worldcache';
 import type { Drawing, Entity, Pt } from './model';
 import { aciToCss } from './aci';
 import { planPaths, bounds } from './mesh';
@@ -16,6 +16,9 @@ export interface Overlay {
   preview: Entity[];
   selection: Set<number>;
   hover: number | null;
+  /** The hovered entity itself and the drawing revision it was picked at (saves a search of the whole drawing). */
+  hoverEnt?: Entity | null;
+  hoverRev?: number;
   snap: { p: Pt; kind: string } | null;
   window: { a: Pt; b: Pt } | null;
   cursor: Pt | null;
@@ -130,7 +133,7 @@ export class View {
     const sameData = this.scene && this.sceneD === d && this.sceneKey === key;
     const sv = this.sceneView;
     const sameView = sv.ox === this.ox && sv.oy === this.oy && sv.scale === this.scale;
-    if (sameData && !sameView && this.buildMs > 30) {
+    if (sameData && !sameView && this.expectedBuildMs(d) > 30) {
       // pan/zoom of a heavy drawing: move the old picture now, redraw it properly once the motion stops
       const k = this.scale / sv.scale;
       c.fillStyle = this.bg;
@@ -143,15 +146,22 @@ export class View {
         this.render(this.last.d, this.last.ov);
       }, 90);
     } else {
-      if (!sameData || !sameView) this.buildScene(d, ov, key);
+      const tb = performance.now();
+      const full = !sameData || !sameView ? this.buildScene(d, ov, key) : false;
       c.setTransform(1, 0, 0, 1, 0, 0);
-      c.drawImage(this.scene!, 0, 0);
+      c.drawImage(this.scene!, 0, 0); // the canvas may do the actual drawing only now: count it in
       c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      if (full) {
+        this.buildMs = performance.now() - tb;
+        this.msPerTile = this.wc && !d.space && this.drawnCount > 0 ? this.buildMs / this.drawnCount : 0;
+      }
     }
     this.drawAxes();
 
     // selection and hover highlight are drawn over the cached picture
-    if (ov.selection.size || (this.hoverHighlight && ov.hover != null)) {
+    const hovE = this.hoverHighlight && ov.hover != null && ov.hoverEnt?.id === ov.hover && ov.hoverRev === d.rev ? ov.hoverEnt : null;
+    if (!ov.selection.size && hovE) { if (d.isVisible(hovE)) this.drawEnt(d, hovE, IDENT, 7, 'hover'); }
+    else if (ov.selection.size || (this.hoverHighlight && ov.hover != null)) {
       let n = 0;
       for (const e of d.ents) {
         const sel = ov.selection.has(e.id), hov = this.hoverHighlight && ov.hover === e.id;
@@ -183,9 +193,22 @@ export class View {
   /** Called after every frame (e.g. to keep the in-place text editor on its text while zooming). */
   onRender: (() => void) | null = null;
 
+  /** Time of the last full picture per display-list tile drawn (to guess the cost of another view). */
+  private msPerTile = 0;
+  /**
+   * How long a full picture of the current view would take. The last build alone misleads: after a picture of a
+   * small zoomed-in area, a pan at full extents of a huge drawing would redraw everything on every mouse move.
+   */
+  private expectedBuildMs(d: Drawing): number {
+    const wc = this.wcs.get(d);
+    if (!wc || !this.msPerTile || d.space) return this.buildMs;
+    const lo = this.toWorld(0, this.h), hi = this.toWorld(this.w, 0);
+    return this.msPerTile * countWorldTiles(wc, lo, hi, this.scale);
+  }
+
   /** Draw the drawing itself (background, grid/paper, entities) into the cached picture. */
-  private buildScene(d: Drawing, ov: Overlay, key: string) {
-    const t0 = performance.now();
+  /** Returns true when the whole picture was drawn (false: only the part that changed). */
+  private buildScene(d: Drawing, ov: Overlay, key: string): boolean {
     if (!this.scene) this.scene = document.createElement('canvas');
     const W = Math.max(1, Math.round(this.w * this.dpr)), H = Math.max(1, Math.round(this.h * this.dpr));
     const resized = this.scene.width !== W || this.scene.height !== H;
@@ -220,7 +243,7 @@ export class View {
     c.globalAlpha = 1;
     let lo = this.toWorld(0, this.h), hi = this.toWorld(this.w, 0);
     if (clip) {
-      if (!clip.w || !clip.h) { this.sceneKey = key; return; }
+      if (!clip.w || !clip.h) { this.sceneKey = key; return false; }
       c.save();
       c.beginPath(); c.rect(clip.x, clip.y, clip.w, clip.h); c.clip();
       // look further out than the clip: texts can be drawn a little outside their tiles' boxes
@@ -245,7 +268,7 @@ export class View {
     this.sceneKey = key;
     this.sceneView = { ox: this.ox, oy: this.oy, scale: this.scale };
     // a partial repaint says nothing about how long the whole picture takes (pan/zoom decide on that)
-    if (!clip) this.buildMs = performance.now() - t0;
+    return !clip;
   }
 
   /**

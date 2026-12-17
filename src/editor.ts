@@ -365,6 +365,7 @@ export class Editor {
     if (!this.pending || req?.pick) {
       const h = this.pick(raw);
       this.ov.hover = h ? h.id : null;
+      this.ov.hoverEnt = h; this.ov.hoverRev = this.d.rev;
     } else this.ov.hover = null;
     this.updatePreview(true);
   }
