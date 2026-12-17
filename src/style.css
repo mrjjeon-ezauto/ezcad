@@ -280,3 +280,51 @@ body.rib-hidden #ribbon { height: 0; padding: 0; border: 0; overflow: hidden; }
 .pvdlg .pno { min-width: 70px; text-align: center; }
 .sheetlist { max-height: 40vh; }
 .sheetlist td button { padding: 0 6px; font-size: 10px; }
+
+/* FIND: dialog at the side, drawing stays visible and usable */
+.dlg-back.side { background: transparent; pointer-events: none; justify-content: flex-end; align-items: flex-start; }
+.dlg-back.side .dlg { pointer-events: auto; margin: 96px 18px 0 0; max-height: calc(100vh - 140px); }
+.dlg .findopts { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; margin: 10px 0 2px; }
+.dlg .findopts > div { display: grid; gap: 4px; align-content: start; }
+.dlg .findopts label.chk { display: flex; gap: 6px; align-items: center; color: #c4ced8; font-size: 12.5px; }
+.dlg .findopts label.chk input { width: auto; margin: 0; }
+.dlg .findlist { max-height: 240px; overflow: auto; border: 1px solid #3a4652; border-radius: 3px; background: #232a32; font-size: 12px; }
+.dlg .findlist:empty { display: none; }
+.dlg .findlist .fr { display: grid; grid-template-columns: 92px 90px 1fr; gap: 6px; padding: 3px 6px; cursor: pointer; border-bottom: 1px solid #2c353f; }
+.dlg .findlist .fr:hover { background: #2e3843; }
+.dlg .findlist .fr.cur { background: #2f5f99; }
+.dlg .findlist .fk { color: #9fb3c8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dlg .findlist .fl { color: #8592a0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dlg .findlist .ft { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dlg .findlist mark { background: #e8b33a; color: #1d232a; border-radius: 2px; padding: 0 1px; }
+
+/* HELP window */
+.dlg.helpdlg { min-width: min(980px, 96vw) !important; max-width: min(980px, 96vw) !important; padding: 12px 14px; overflow: hidden; }
+.helpwin { display: flex; flex-direction: column; height: min(720px, 88vh); }
+.helpwin .hhead { display: flex; align-items: center; gap: 14px; }
+.helpwin .hhead h3 { margin: 0; white-space: nowrap; }
+.helpwin .hhead input { margin: 0; }
+.helpwin .hbody { flex: 1; display: grid; grid-template-columns: 170px 1fr; gap: 12px; margin-top: 10px; min-height: 0; }
+.helpwin .hnav { overflow: auto; border-right: 1px solid #3a4652; padding-right: 6px; }
+.helpwin .hnav a { display: block; padding: 5px 8px; border-radius: 3px; cursor: pointer; color: #c4ced8; font-size: 13px; }
+.helpwin .hnav a:hover { background: #34404d; }
+.helpwin .hnav a.on { background: #2f6fbf; color: #fff; }
+.helpwin .hart { overflow: auto; padding-right: 8px; font-size: 13px; line-height: 1.6; color: #c4ced8; }
+.helpwin .hart h2 { margin: 2px 0 8px; font-size: 18px; color: #e6edf3; }
+.helpwin .hart h2 .ko { font-size: 14px; color: #9fb3c8; font-weight: normal; margin-left: 6px; }
+.helpwin .hart h4 { margin: 14px 0 6px; color: #e6edf3; }
+.helpwin .hart p { white-space: normal; }
+.helpwin .hart ul, .helpwin .hart ol { margin: 4px 0; padding-left: 20px; }
+.helpwin .hart a.hcmd, .helpwin .hart a.htopic { color: #7db4f0; cursor: pointer; text-decoration: none; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.helpwin .hart a.htopic { font-family: inherit; }
+.helpwin .hart a.hcmd:hover, .helpwin .hart a.htopic:hover { text-decoration: underline; }
+.helpwin kbd { background: #1f252c; border: 1px solid #4a5868; border-bottom-width: 2px; border-radius: 3px; padding: 0 5px; font-size: 12px; font-family: inherit; white-space: nowrap; }
+.helpwin code { background: #1f252c; padding: 0 4px; border-radius: 3px; font-size: 12px; }
+.helpwin table.htab { border-collapse: collapse; width: 100%; margin: 4px 0; }
+.helpwin table.htab td, .helpwin table.htab th { border-bottom: 1px solid #333d48; padding: 4px 6px; vertical-align: top; text-align: left; }
+.helpwin table.htab th { color: #9fb3c8; font-weight: normal; font-size: 12px; }
+.helpwin table.htab td:first-child { white-space: nowrap; }
+.helpwin table.cmdt td.hdesc { color: #a9b5c1; font-size: 12px; }
+.helpwin .row { margin-top: 10px; align-items: center; }
+.helpwin .row .hint.left { margin-right: auto; color: #8592a0; font-size: 12px; }
+.helpwin table.htab td:first-child { width: 120px; }
