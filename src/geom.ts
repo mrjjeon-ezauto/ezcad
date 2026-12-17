@@ -1,4 +1,5 @@
 // Geometry helpers: vectors, transforms, bounds, hit testing, intersections.
+import { meta, metaOf } from './meta';
 import type { Pt, Entity, ArcEnt, Drawing, DimEnt } from './model';
 import { planPaths, transformSolid } from './mesh';
 
@@ -234,23 +235,20 @@ export function entBox(d: Drawing, e: Entity): Box {
   return b;
 }
 
-/** Hidden slot on each entity for its cached box (not copied by spread, not saved by JSON). A WeakMap with
- *  hundreds of thousands of keys makes garbage collection slow in Safari/WebKit (the Mac app). */
-const BOX = Symbol('box');
-type BoxSlot = { ep: number; d: Drawing; b: Box };
+// cached boxes live in the entity's hidden slot (meta.ts; a WeakMap with hundreds of thousands of keys makes
+// garbage collection slow in Safari/WebKit, the Mac app)
 /** entBox, remembered until the entity is edited or the drawing changes as a whole (d.epoch):
  *  used by picking, snapping and culling on every mouse move. */
 export function entBoxCached(d: Drawing, e: Entity): Box {
-  const o = e as unknown as Record<symbol, BoxSlot | undefined>;
-  const c = o[BOX];
-  if (c && c.ep === d.epoch && c.d === d && !d.isTouched(e)) return c.b;
+  const c = metaOf(e);
+  if (c && c.bEp === d.epoch && c.bD === d && !d.isTouched(e)) return c.b as Box;
   const b = entBox(d, e);
-  if (c) { c.ep = d.epoch; c.d = d; c.b = b; }
-  else Object.defineProperty(e, BOX, { value: { ep: d.epoch, d, b }, writable: true, enumerable: false, configurable: true });
+  const m = c ?? meta(e);
+  m.bEp = d.epoch; m.bD = d; m.b = b;
   return b;
 }
 /** Forget an entity's cached box (it was edited). */
-export function dropBox(e: Entity) { const o = e as unknown as Record<symbol, BoxSlot | undefined>; if (o[BOX]) o[BOX]!.ep = -1; }
+export function dropBox(e: Entity) { const m = metaOf(e); if (m) m.bEp = -1; }
 
 /** Approximate text width (monospace-ish factor; good enough for picking/bounds). */
 export function textWidth(s: string, h: number) {

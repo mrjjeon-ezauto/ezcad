@@ -3,6 +3,7 @@
 // into world-coordinate paths once per drawing revision, grouped by colour + linetype and by map tile.
 // Zooming and panning then only change the canvas transform: no per-entity work, like a CAD display list.
 import type { Drawing, Entity, Pt } from './model';
+import { meta, metaOf } from './meta';
 import { aciToCss } from './aci';
 import { ltPattern } from './styles';
 import { attrTextEnts } from './electrical';
@@ -32,8 +33,9 @@ export interface WorldCache {
   lastDirty: Box | null;
 }
 /** Which tiles hold each top-level entity (hidden slot). */
-const TILES = Symbol('tiles');
-type TileSlot = { wc: WorldCache; tiles: Tile[] };
+// which tiles hold each top-level entity: the entity's hidden slot (meta.ts) tWc + tiles
+const tilesOf = (e: Entity, wc: WorldCache): Tile[] | null => { const m = metaOf(e); return m && m.tWc === wc ? m.tiles as Tile[] : null; };
+const setTiles = (e: Entity, wc: WorldCache | null, tiles: Tile[]) => { const m = meta(e); m.tWc = wc; m.tiles = tiles; };
 
 const G = 24; // tiles per side
 const CHUNK = 1500; // segments per path before starting a new one (very long paths stroke slowly)
@@ -78,10 +80,9 @@ export function buildWorldCache(d: Drawing): WorldCache | null {
     if (b.x1 <= b.x2) { t.box.x1 = Math.min(t.box.x1, b.x1); t.box.y1 = Math.min(t.box.y1, b.y1); t.box.x2 = Math.max(t.box.x2, b.x2); t.box.y2 = Math.max(t.box.y2, b.y2); }
     if (topEnt && !only) {
       t.members.add(topEnt);
-      const o = topEnt as unknown as Record<symbol, TileSlot | undefined>;
-      const sl = o[TILES];
-      if (sl && sl.wc === wc) { if (!sl.tiles.includes(t)) sl.tiles.push(t); }
-      else Object.defineProperty(topEnt, TILES, { value: { wc, tiles: [t] }, writable: true, enumerable: false, configurable: true });
+      const ts = tilesOf(topEnt, wc);
+      if (ts) { if (!ts.includes(t)) ts.push(t); }
+      else setTiles(topEnt, wc, [t]);
     }
     return t;
   };
@@ -186,7 +187,7 @@ export function buildWorldCache(d: Drawing): WorldCache | null {
   const emitInto = (e: Entity, o: Tile | null, c?: Set<Tile>) => {
     if (!d.isVisible(e)) {
       // hidden (layer off): remember it was seen, so updates do not keep trying
-      if (!o && !c) Object.defineProperty(e, TILES, { value: { wc, tiles: [] }, writable: true, enumerable: false, configurable: true });
+      if (!o && !c) setTiles(e, wc, []);
       return;
     }
     only = o; collect = c ?? null; topEnt = e;
@@ -196,8 +197,7 @@ export function buildWorldCache(d: Drawing): WorldCache | null {
   for (const e of d.ents) emitInto(e, null);
   // every entity gets a slot (also those that draw nothing), so updates can tell new entities by count
   for (const e of d.ents) {
-    const sl = (e as unknown as Record<symbol, TileSlot | undefined>)[TILES];
-    if (!sl || sl.wc !== wc) Object.defineProperty(e, TILES, { value: { wc, tiles: [] }, writable: true, enumerable: false, configurable: true });
+    if (!tilesOf(e, wc)) setTiles(e, wc, []);
   }
   wc.count = d.ents.length;
   d.trackedEnts = d.ents;
@@ -213,8 +213,7 @@ export function updateWorldCache(wc: WorldCache, changed: Set<Entity>, removed: 
   const d = wc.d;
   wc.lastDirty = null;
   if (d.ents !== d.trackedEnts) return false;
-  const slotOf0 = (e: Entity) => (e as unknown as Record<symbol, TileSlot | undefined>)[TILES];
-  const known = (e: Entity) => { const sl = slotOf0(e); return !!sl && sl.wc === wc; };
+  const known = (e: Entity) => !!tilesOf(e, wc);
   // entities added without add() (copies pushed onto the array) have no tiles yet: when the count does not add up,
   // look at every entity (on big drawings that scan cost more than the rest of the update)
   const gone = new Set(removed);
@@ -229,23 +228,18 @@ export function updateWorldCache(wc: WorldCache, changed: Set<Entity>, removed: 
   if (!changed.size && !removed.length) { wc.lastDirty = emptyBox(); return true; }
   if (changed.size + removed.length > 20000) return false;
   const dirty = new Set<Tile>();
-  const slotOf = (e: Entity) => (e as unknown as Record<symbol, TileSlot | undefined>)[TILES];
   for (const e of [...removed, ...changed]) {
-    const sl = slotOf(e);
-    if (sl && sl.wc === wc) { for (const t of sl.tiles) { dirty.add(t); t.members.delete(e); } sl.tiles = []; if (gone.has(e)) sl.wc = null as unknown as WorldCache; }
+    const ts = tilesOf(e, wc);
+    if (ts) { for (const t of ts) { dirty.add(t); t.members.delete(e); } setTiles(e, gone.has(e) ? null : wc, []); }
   }
   for (const e of changed) {
     if (live ? !live.has(e) : gone.has(e)) continue;
     dropBox(e);
     const ts = new Set<Tile>();
     wc.emitInto(e, null, ts);
-    if (!ts.size) { Object.defineProperty(e, TILES, { value: { wc, tiles: [] }, writable: true, enumerable: false, configurable: true }); continue; }
-    for (const t of ts) {
-      t.members.add(e); dirty.add(t);
-      const sl = slotOf(e);
-      if (sl && sl.wc === wc) sl.tiles.push(t);
-      else Object.defineProperty(e, TILES, { value: { wc, tiles: [t] }, writable: true, enumerable: false, configurable: true });
-    }
+    const list: Tile[] = [];
+    setTiles(e, wc, list);
+    for (const t of ts) { t.members.add(e); dirty.add(t); list.push(t); }
   }
   // rebuild dirty tiles from their members, in drawing order; the area to repaint covers their old and new extents
   const area = emptyBox();
