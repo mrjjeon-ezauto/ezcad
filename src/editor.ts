@@ -1,6 +1,7 @@
 // Editor: holds drawing + view, routes mouse/keyboard input to the running command.
 import { Drawing, type Entity, type Pt } from './model';
 import { View, type Overlay } from './view';
+import { entsNear } from './spatial';
 import { findSnap, type SnapKind, type SnapHit } from './snap';
 import { entDist, entInBox, entBoxCached, angleOf, dist, polar, type Box } from './geom';
 
@@ -207,8 +208,9 @@ export class Editor {
   pick(p: Pt): Entity | null {
     const tol = this.view.px(Math.max(3, this.view.pickbox + 1.5));
     let best: Entity | null = null, bd = tol;
-    for (let i = this.d.ents.length - 1; i >= 0; i--) {
-      const e = this.d.ents[i];
+    const near = entsNear(this.d, { x1: p.x, y1: p.y, x2: p.x, y2: p.y }, tol);
+    for (let i = near.length - 1; i >= 0; i--) {
+      const e = near[i];
       if (!this.d.isEditable(e)) continue;
       const b = entBoxCached(this.d, e);
       if (p.x < b.x1 - bd || p.x > b.x2 + bd || p.y < b.y1 - bd || p.y > b.y2 + bd) continue;
@@ -363,6 +365,7 @@ export class Editor {
     if (!this.pending || req?.pick) {
       const h = this.pick(raw);
       this.ov.hover = h ? h.id : null;
+      this.ov.hoverEnt = h; this.ov.hoverRev = this.d.rev;
     } else this.ov.hover = null;
     this.updatePreview(true);
   }

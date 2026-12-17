@@ -1,4 +1,5 @@
 // Geometry helpers: vectors, transforms, bounds, hit testing, intersections.
+import { meta, metaOf } from './meta';
 import type { Pt, Entity, ArcEnt, Drawing, DimEnt } from './model';
 import { planPaths, transformSolid } from './mesh';
 
@@ -228,29 +229,85 @@ export function insertMatrix(e: { p: Pt; sx: number; sy: number; rot: number }, 
   return m;
 }
 
-export function entBox(d: Drawing, e: Entity): Box {
+/** Add an arc (CCW from a1 to a2) to a box: its ends and the quadrant points it passes. */
+export function arcBoxAdd(b: Box, c: Pt, r: number, a1: number, a2: number) {
+  const sw = arcSweep({ a1, a2 });
+  if (sw >= TAU - 1e-9) { boxAdd(b, { x: c.x - r, y: c.y - r }); boxAdd(b, { x: c.x + r, y: c.y + r }); return; }
+  boxAdd(b, polar(c, r, a1)); boxAdd(b, polar(c, r, a1 + sw));
+  for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2; if (normAng(a - a1) <= sw) boxAdd(b, polar(c, r, a)); }
+}
+
+// box of a block's own entities, in block coordinates (inserts transform its corners)
+const blockBoxes = new WeakMap<object, { d: Drawing; ep: number; ents: Entity[]; n: number; b: Box | null }>();
+function blockBox(d: Drawing, blk: { ents: Entity[] }, depth: number): Box | null {
+  const c = blockBoxes.get(blk);
+  if (c && c.d === d && c.ep === d.epoch && c.ents === blk.ents && c.n === blk.ents.length) return c.b;
+  const rec = { d, ep: d.epoch, ents: blk.ents, n: blk.ents.length, b: null as Box | null };
+  blockBoxes.set(blk, rec); // a block that inserts itself sees no box instead of recursing
   const b = emptyBox();
-  for (const path of entPaths(d, e)) for (const p of path) boxAdd(b, p);
+  for (const be of blk.ents) { const x = entBoxAt(d, be, depth + 1); if (boxValid(x)) { boxAdd(b, { x: x.x1, y: x.y1 }); boxAdd(b, { x: x.x2, y: x.y2 }); } }
+  rec.b = boxValid(b) ? b : null;
+  return rec.b;
+}
+
+function entBoxAt(d: Drawing, e: Entity, depth: number): Box {
+  const b = emptyBox();
+  switch (e.type) {
+    case 'line': boxAdd(b, e.p1); boxAdd(b, e.p2); return b;
+    case 'circle': boxAdd(b, { x: e.c.x - e.r, y: e.c.y - e.r }); boxAdd(b, { x: e.c.x + e.r, y: e.c.y + e.r }); return b;
+    case 'arc': arcBoxAdd(b, e.c, e.r, e.a1, e.a2); return b;
+    case 'poly': {
+      const n = e.pts.length;
+      for (const p of e.pts) boxAdd(b, p);
+      const cnt = e.closed ? n : n - 1;
+      for (let i = 0; i < cnt; i++) {
+        const bu = e.bulges[i] || 0;
+        if (Math.abs(bu) < 1e-9) continue;
+        const p1 = e.pts[i], p2 = e.pts[(i + 1) % n];
+        if (dist(p1, p2) < EPS) continue;
+        const a = bulgeArc(p1, p2, bu);
+        arcBoxAdd(b, a.c, a.r, a.a1, a.a2);
+      }
+      return b;
+    }
+    case 'text': {
+      const w = textWidth(e.text, e.h) * (e.wf ?? d.textStyle(e.style).width ?? 1);
+      const x0 = e.align === 1 ? -w / 2 : e.align === 2 ? -w : 0, cs = Math.cos(e.rot), sn = Math.sin(e.rot);
+      for (const [x, y] of [[x0, 0], [x0 + w, 0], [x0 + w, e.h], [x0, e.h]]) boxAdd(b, { x: e.p.x + x * cs - y * sn, y: e.p.y + x * sn + y * cs });
+      return b;
+    }
+    case 'insert': {
+      const blk = d.blocks.get(e.name);
+      const bb = blk && depth <= 8 ? blockBox(d, blk, depth) : null;
+      if (!blk || !bb) { boxAdd(b, e.p); return b; }
+      const m = insertMatrix(e, blk.base);
+      for (const p of [{ x: bb.x1, y: bb.y1 }, { x: bb.x2, y: bb.y1 }, { x: bb.x2, y: bb.y2 }, { x: bb.x1, y: bb.y2 }]) boxAdd(b, apply(m, p));
+      return b;
+    }
+  }
+  for (const path of entPaths(d, e, depth)) for (const p of path) boxAdd(b, p);
   return b;
 }
 
-/** Hidden slot on each entity for its cached box (not copied by spread, not saved by JSON). A WeakMap with
- *  hundreds of thousands of keys makes garbage collection slow in Safari/WebKit (the Mac app). */
-const BOX = Symbol('box');
-type BoxSlot = { ep: number; d: Drawing; b: Box };
+/** Bounding box of an entity (an insert's is its block's box carried over, a little loose when rotated). */
+export function entBox(d: Drawing, e: Entity): Box {
+  return entBoxAt(d, e, 0);
+}
+
+// cached boxes live in the entity's hidden slot (meta.ts; a WeakMap with hundreds of thousands of keys makes
+// garbage collection slow in Safari/WebKit, the Mac app)
 /** entBox, remembered until the entity is edited or the drawing changes as a whole (d.epoch):
  *  used by picking, snapping and culling on every mouse move. */
 export function entBoxCached(d: Drawing, e: Entity): Box {
-  const o = e as unknown as Record<symbol, BoxSlot | undefined>;
-  const c = o[BOX];
-  if (c && c.ep === d.epoch && c.d === d && !d.isTouched(e)) return c.b;
+  const c = metaOf(e);
+  if (c && c.bEp === d.epoch && c.bD === d && !d.isTouched(e)) return c.b as Box;
   const b = entBox(d, e);
-  if (c) { c.ep = d.epoch; c.d = d; c.b = b; }
-  else Object.defineProperty(e, BOX, { value: { ep: d.epoch, d, b }, writable: true, enumerable: false, configurable: true });
+  const m = c ?? meta(e);
+  m.bEp = d.epoch; m.bD = d; m.b = b;
   return b;
 }
 /** Forget an entity's cached box (it was edited). */
-export function dropBox(e: Entity) { const o = e as unknown as Record<symbol, BoxSlot | undefined>; if (o[BOX]) o[BOX]!.ep = -1; }
+export function dropBox(e: Entity) { const m = metaOf(e); if (m) m.bEp = -1; }
 
 /** Approximate text width (monospace-ish factor; good enough for picking/bounds). */
 export function textWidth(s: string, h: number) {

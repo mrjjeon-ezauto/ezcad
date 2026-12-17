@@ -2,6 +2,7 @@
 import type { Drawing, Entity, Pt } from './model';
 import { insertConns } from './electrical';
 import { planPaths } from './mesh';
+import { entsNear } from './spatial';
 import {
   dist, mid, polar, polySegs, arcEnds, entIntersections, entBoxCached, entPrims, add, mul, sub, dot, angleOf, angleOnArc,
   segDist, dimGeometry,
@@ -113,7 +114,7 @@ function tanOn(d: Drawing, e: Entity, from: Pt): Pt[] {
 export function findSnap(d: Drawing, cursor: Pt, tol: number, modes: Set<SnapKind>, from: Pt | null, exclude?: Set<number>): SnapHit | null {
   // candidate entities near cursor
   const near: Entity[] = [];
-  for (const e of d.ents) {
+  for (const e of entsNear(d, { x1: cursor.x, y1: cursor.y, x2: cursor.x, y2: cursor.y }, tol)) {
     if (!d.isVisible(e) || exclude?.has(e.id)) continue;
     const b = entBoxCached(d, e);
     if (cursor.x < b.x1 - tol || cursor.x > b.x2 + tol || cursor.y < b.y1 - tol || cursor.y > b.y2 + tol) continue;

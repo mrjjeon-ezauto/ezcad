@@ -311,6 +311,7 @@ export async function importBytes(bytes: Uint8Array, kind: 'dwg' | 'dxf', wasmDi
   const paper = kind === 'dxf' ? scanDxfPaper(new TextDecoder().decode(bytes)) : undefined;
   if (kind === 'dxf') for (const [n, p] of scanDxfXrefs(new TextDecoder().decode(bytes))) if (!xrefs.has(n)) xrefs.set(n, p);
   const d = fromDatabase(db, paper, groupOf);
+  repairNames(d);
   localizeAtts(d);
   if (kind === 'dxf') {
     // (plot settings texts are taken out after the meshes below)
@@ -330,6 +331,28 @@ export async function importBytes(bytes: Uint8Array, kind: 'dwg' | 'dxf', wasmDi
     else d.blocks.set(n, { name: n, base: { x: 0, y: 0 }, ents: [], xref: { path: p, status: 'unloaded' } });
   }
   return { d, rep: lastReport };
+}
+
+const MANGLED = /_U\+([0-9A-Fa-f]{4})/g;
+const unmangle = (s: string) => s.replace(MANGLED, (_, h) => String.fromCharCode(parseInt(h, 16)));
+/** Drawings saved by EZCAD up to v1.4.4 turned Korean names into _U+XXXX...: give them their names back. */
+export function repairNames(d: Drawing) {
+  const bad = (s: string | undefined) => !!s && /_U\+[0-9A-Fa-f]{4}/.test(s);
+  if (!d.layers.some(l => bad(l.name)) && ![...d.blocks.keys()].some(bad) && !d.textStyles.some(t => bad(t.name)) && !d.dimStyles.some(t => bad(t.name))) return;
+  for (const l of d.layers) l.name = unmangle(l.name);
+  for (const t of d.textStyles) t.name = unmangle(t.name);
+  for (const t of d.dimStyles) t.name = unmangle(t.name);
+  if (bad(d.currentLayer)) d.currentLayer = unmangle(d.currentLayer);
+  const fix = (e: Entity) => {
+    if (bad(e.layer)) e.layer = unmangle(e.layer);
+    if (e.type === 'insert' && bad(e.name)) e.name = unmangle(e.name);
+    if ((e.type === 'text' || e.type === 'dim') && bad(e.style)) e.style = unmangle(e.style!);
+  };
+  const blocks = [...d.blocks.values()];
+  d.blocks.clear();
+  for (const b of blocks) { b.name = unmangle(b.name); b.ents.forEach(fix); d.blocks.set(b.name, b); }
+  d.ents.forEach(fix);
+  for (const L of d.layouts) if (L.ents !== d.ents) L.ents.forEach(fix);
 }
 
 /** For DXF files: which top-level ENTITIES records are in paper space (group 67 = 1), and the paper limits.
@@ -543,15 +566,33 @@ export function paperName(w: number, h: number): string {
   return '사용자';
 }
 
-const safeName = (s: string) => dxfStr(s).replace(/[<>/\\":;?*|=`]/g, '_');
+// characters AutoCAD does not allow in names are replaced first: replacing after encoding turned the backslash of
+// \U+XXXX into '_', and every Korean layer/block name came back as _U+XXXX... (repairNames fixes such files)
+const safeName = (s: string) => dxfStr(s.replace(/[<>/\\":;?*|=`]/g, '_'));
 
 class W {
   out: string[] = [];
+  /** Finished parts of the file: joining every 100k lines keeps memory low on very big drawings
+   * (one array of tens of millions of small strings ran out of memory at ~2.7M entities). */
+  chunks: string[] = [];
+  /** When on, every entity record (group 0) gets a handle (group 5). Without handles LibreDWG's DXF
+   * reader slows down quadratically: a 270k-entity drawing took over 4 minutes to open instead of ~8 s. */
+  handles = false;
+  nextHandle = 0x100;
   g(code: number, v: string | number) {
     this.out.push(String(code).padStart(3, ' '), typeof v === 'number' ? numStr(v) : v);
+    if (code === 0 && this.handles && v !== 'ENDSEC') this.out.push('  5', (this.nextHandle++).toString(16).toUpperCase());
+    if (this.out.length >= 100000) { this.chunks.push(this.out.join('\r\n') + '\r\n'); this.out = []; }
   }
   pt(p: Pt, base = 10) { this.g(base, p.x); this.g(base + 10, p.y); this.g(base + 20, 0); }
-  toString() { return this.out.join('\r\n') + '\r\n'; }
+  toString() { return this.chunks.join('') + this.out.join('\r\n') + '\r\n'; }
+  /** Replace a placeholder value written earlier (e.g. $HANDSEED, known only at the end). */
+  patch(placeholder: string, v: string) {
+    const line = '\r\n' + placeholder + '\r\n';
+    const i = this.chunks.findIndex(c => c.includes(line));
+    if (i >= 0) this.chunks[i] = this.chunks[i].replace(line, '\r\n' + v + '\r\n');
+    else { const j = this.out.indexOf(placeholder); if (j >= 0) this.out[j] = v; }
+  }
 }
 const numStr = (v: number) => {
   if (Number.isInteger(v)) return String(v);
@@ -724,6 +765,8 @@ function exportDxfRaw(d: Drawing): string {
   w.g(9, '$INSUNITS'); w.g(70, d.insunits);
   w.g(9, '$CLAYER'); w.g(8, safeName(d.currentLayer));
   w.g(9, '$LTSCALE'); w.g(40, d.ltscale);
+  w.g(9, '$HANDLING'); w.g(70, 1);
+  w.g(9, '$HANDSEED'); w.g(5, 'EZCAD_HANDSEED'); // filled in once all entity handles are known
   d.syncLayout();
   const paperL = d.layouts.find(l => l.ents.length);
   if (paperL) {
@@ -787,6 +830,7 @@ function exportDxfRaw(d: Drawing): string {
   w.g(0, 'ENDSEC');
   // ENTITIES
   w.g(0, 'SECTION'); w.g(2, 'ENTITIES');
+  w.handles = true;
   const writeAll = (ents: Entity[]) => { for (const e of ents) {
     if (e.type === 'insert' && e.name.startsWith('*')) {
       // anonymous blocks (dimensions, tables) are written exploded for compatibility
@@ -814,8 +858,10 @@ function exportDxfRaw(d: Drawing): string {
       writeAll(paperL.ents.filter(e => e.type !== 'viewport'));
     } finally { paperSpace = false; }
   }
+  w.handles = false;
   w.g(0, 'ENDSEC');
   w.g(0, 'EOF');
+  w.patch('EZCAD_HANDSEED', w.nextHandle.toString(16).toUpperCase());
   return w.toString();
 }
 
