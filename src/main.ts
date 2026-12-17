@@ -930,7 +930,13 @@ canvas.addEventListener('mousemove', ev => {
     const k = ed.view.scale * avp.scale;
     avp.vc = { x: avp.vc.x - (x - panning.x) / k, y: avp.vc.y + (y - panning.y) / k };
     panning = { x, y }; ed.dirty = true; ed.redraw();
-  } else if (panning) { ed.view.ox += x - panning.x; ed.view.oy += y - panning.y; panning = { x, y }; }
+  } else if (panning) {
+    ed.view.ox += x - panning.x; ed.view.oy += y - panning.y; panning = { x, y };
+    // while panning only the picture moves: skip snap search and hover picking (they scan the whole drawing)
+    ed.ov.cursor = ed.view.toWorld(x, y); ed.ov.snap = null; ed.ov.hover = null;
+    ed.redrawView();
+    return;
+  }
   ed.mouseMove(x, y);
 });
 canvas.addEventListener('mouseleave', () => { ed.ov.cursor = null; ed.ov.snap = null; ed.redrawView(); });
