@@ -17,7 +17,8 @@ interface Stroke { css: string; pat: number[] | null; paths: Path2D[]; n: number
 export interface Item { e: Entity; m: Mat; pc: number; lt: string; b: Box }
 /** Texts of similar height: drawn one by one when readable, as one batch of bars when too small to read. */
 interface TextGroup { css: string; hmax: number; bars: Path2D; items: Item[] }
-interface Tile { box: Box; strokes: Map<string, Stroke>; fills: Item[]; items: Item[]; texts: Map<string, TextGroup>; members: Set<Entity> }
+/** fillPaths: simple one-loop fills (SOLIDs, arrowheads) batched by colour, in world coordinates. */
+interface Tile { box: Box; strokes: Map<string, Stroke>; fills: Item[]; fillPaths: Map<string, Path2D>; items: Item[]; texts: Map<string, TextGroup>; members: Set<Entity> }
 export interface WorldCache {
   d: Drawing; epoch: number; tiles: Tile[]; buildMs: number;
   /** Re-emit some entities (or all of a tile's members) into the cache. */
@@ -59,7 +60,7 @@ export function buildWorldCache(d: Drawing): WorldCache | null {
   }
   if (!(ext.x1 <= ext.x2)) { ext.x1 = ext.y1 = 0; ext.x2 = ext.y2 = 1; }
   const tw = Math.max((ext.x2 - ext.x1) / G, 1e-9), th = Math.max((ext.y2 - ext.y1) / G, 1e-9);
-  const tiles: Tile[] = Array.from({ length: G * G }, () => ({ box: emptyBox(), strokes: new Map(), fills: [], items: [], texts: new Map(), members: new Set() }));
+  const tiles: Tile[] = Array.from({ length: G * G }, () => ({ box: emptyBox(), strokes: new Map(), fills: [], fillPaths: new Map(), items: [], texts: new Map(), members: new Set() }));
   // emitting one top-level entity: `only` = add just its pieces that fall in that tile; `collect` = only list its tiles
   let only: Tile | null = null, collect: Set<Tile> | null = null, topEnt: Entity | null = null;
   const tileAt = (b: Box): Tile => {
@@ -168,7 +169,14 @@ export function buildWorldCache(d: Drawing): WorldCache | null {
         if (!tile) return;
         const it = { e, m, pc, lt: plt, b };
         if (e.type === 'text') addText(tile, e, m, pc, plt, b);
-        else if (e.type === 'fill') tile.fills.push(it);
+        else if (e.type === 'fill' && !e.wipe && e.loops.length === 1 && e.loops[0].length >= 3) {
+          // tens of thousands of arrowheads/SOLIDs: one path per colour instead of one fill call each
+          const css = aciToCss(d.colorOf(e, pc));
+          let p = tile.fillPaths.get(css);
+          if (!p) tile.fillPaths.set(css, p = new Path2D());
+          e.loops[0].forEach((q, i) => { const w = m === IDENT ? q : apply(m, q); if (i) p!.lineTo(w.x, w.y); else p!.moveTo(w.x, w.y); });
+          p.closePath();
+        } else if (e.type === 'fill') tile.fills.push(it);
         else tile.items.push(it);
       }
     }
@@ -250,7 +258,7 @@ export function updateWorldCache(wc: WorldCache, changed: Set<Entity>, removed: 
   };
   for (const t of dirty) {
     growTile(t);
-    t.box = emptyBox(); t.strokes = new Map(); t.fills = []; t.items = []; t.texts = new Map();
+    t.box = emptyBox(); t.strokes = new Map(); t.fills = []; t.fillPaths = new Map(); t.items = []; t.texts = new Map();
     const order = [...t.members];
     for (const e of order) wc.emitInto(e, t);
     growTile(t);
@@ -277,6 +285,8 @@ export function drawWorldCache(wc: WorldCache, v: CacheTarget, lo: Pt, hi: Pt): 
   for (const t of vis) for (const it of t.fills) if (inView(it.b)) v.drawItem(it);
   // strokes: one transform for the whole drawing
   c.setTransform(v.dpr * s, 0, 0, -v.dpr * s, v.dpr * v.ox, v.dpr * v.oy);
+  c.globalAlpha = 0.85;
+  for (const t of vis) for (const [css, p] of t.fillPaths) { c.fillStyle = css; c.fill(p); }
   c.lineWidth = 1 / s;
   c.globalAlpha = 1;
   for (const t of vis) {
