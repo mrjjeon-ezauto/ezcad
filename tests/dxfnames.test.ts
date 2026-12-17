@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Drawing } from '../src/model';
+import { fileURLToPath } from 'node:url';
 import { exportDxf, importBytes } from '../src/io';
 
-const WASM = new URL('../node_modules/@mlightcad/libredwg-web/wasm', import.meta.url).pathname;
+// a file path, also on Windows (URL.pathname gives /D:/... there)
+const WASM = fileURLToPath(new URL('../node_modules/@mlightcad/libredwg-web/wasm', import.meta.url));
 
 function sample() {
   const d = new Drawing();
