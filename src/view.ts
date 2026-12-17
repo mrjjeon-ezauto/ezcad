@@ -257,7 +257,7 @@ export class View {
     if (!L && wc) {
       const n = drawWorldCache(wc, {
         ctx: c, dpr: this.dpr, scale: this.scale, ox: this.ox, oy: this.oy,
-        drawItem: it => this.drawEnt(d, it.e, it.m, it.pc, null, 0, it.lt),
+        drawItem: it => this.drawEnt(d, it.e, it.m, it.pc, null, 0, it.lt), images: true,
       }, lo, hi);
       if (!clip) this.drawnCount = n;
       c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);

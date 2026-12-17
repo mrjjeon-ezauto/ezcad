@@ -18,12 +18,14 @@ export interface Item { e: Entity; m: Mat; pc: number; lt: string; b: Box }
 /** Texts of similar height: drawn one by one when readable, as one batch of bars when too small to read. */
 interface TextGroup { css: string; hmax: number; bars: Path2D; items: Item[] }
 /** fillPaths: simple one-loop fills (SOLIDs, arrowheads) batched by colour, in world coordinates. */
-interface Tile { box: Box; strokes: Map<string, Stroke>; fills: Item[]; fillPaths: Map<string, Path2D>; items: Item[]; texts: Map<string, TextGroup>; members: Set<Entity> }
+interface Tile { box: Box; strokes: Map<string, Stroke>; fills: Item[]; fillPaths: Map<string, Path2D>; items: Item[]; texts: Map<string, TextGroup>; members: Set<Entity>; img?: TileImage }
 export interface WorldCache {
   d: Drawing; epoch: number; tiles: Tile[]; buildMs: number;
   /** Re-emit some entities (or all of a tile's members) into the cache. */
   emitInto: (e: Entity, only: Tile | null, collect?: Set<Tile>) => void;
   ext: Box;
+  /** Pictures of heavy tiles for zoomed-out views. */
+  images: ImageStore;
   /** Entities of the drawing this cache has filed (each has a tile slot, possibly with no tiles). */
   count: number;
   /** World area whose picture the last updateWorldCache changed (empty box: nothing; null: unknown). */
@@ -190,7 +192,7 @@ export function buildWorldCache(d: Drawing): WorldCache | null {
     only = o; collect = c ?? null; topEnt = e;
     try { emit(e, IDENT, 7, 'CONTINUOUS', 0, entBoxCached(d, e)); } finally { only = null; collect = null; topEnt = null; }
   };
-  wc = { d, epoch: d.epoch, tiles, buildMs: 0, emitInto, ext, lastDirty: null, count: 0 };
+  wc = { d, epoch: d.epoch, tiles, buildMs: 0, emitInto, ext, lastDirty: null, count: 0, images: { pixels: 0, clock: 0, tiles: new Set() } };
   for (const e of d.ents) emitInto(e, null);
   // every entity gets a slot (also those that draw nothing), so updates can tell new entities by count
   for (const e of d.ents) {
@@ -258,6 +260,7 @@ export function updateWorldCache(wc: WorldCache, changed: Set<Entity>, removed: 
   };
   for (const t of dirty) {
     growTile(t);
+    dropImage(wc.images, t);
     t.box = emptyBox(); t.strokes = new Map(); t.fills = []; t.fillPaths = new Map(); t.items = []; t.texts = new Map();
     const order = [...t.members];
     for (const e of order) wc.emitInto(e, t);
@@ -272,6 +275,8 @@ export function updateWorldCache(wc: WorldCache, changed: Set<Entity>, removed: 
 export interface CacheTarget {
   ctx: CanvasRenderingContext2D; dpr: number; scale: number; ox: number; oy: number;
   drawItem(it: Item): void;
+  /** May heavy tiles be drawn from cached pictures (zoomed-out views of big drawings)? */
+  images?: boolean;
 }
 
 /** Draw the cached drawing for the world window lo..hi. Returns the number of tiles drawn. */
@@ -283,6 +288,70 @@ export function countWorldTiles(wc: WorldCache, lo: Pt, hi: Pt, scale: number): 
   return n;
 }
 
+/** Pictures of tiles at power-of-two zoom levels (see drawWorldCache). */
+interface TileImage { lv: number; cv: HTMLCanvasElement; px: number; used: number }
+const IMG_BUDGET = 16e6; // device pixels kept over all tiles (~64 MB)
+const IMG_MAX_SIDE = 1024;
+const IMG_MIN_SEGS = 3000; // light tiles are stroked directly
+const PAD = 2;
+/** Tile pictures of one display list (they go away with it). */
+interface ImageStore { pixels: number; clock: number; tiles: Set<Tile> }
+function dropImage(st: ImageStore, t: Tile) { if (t.img) { st.pixels -= t.img.px; t.img = undefined; st.tiles.delete(t); } }
+function evictImages(st: ImageStore) {
+  if (st.pixels <= IMG_BUDGET) return;
+  const old = [...st.tiles].sort((a, b) => a.img!.used - b.img!.used);
+  for (const t of old) { if (st.pixels <= IMG_BUDGET * 0.8) break; dropImage(st, t); }
+}
+const segs = (t: Tile) => { let n = 0; for (const st of t.strokes.values()) n += (st.paths.length - 1) * CHUNK + st.n; return n; };
+
+/** Fill paths, strokes and unreadable-text bars of one tile, in the world transform already set on c. */
+function strokeTile(c: CanvasRenderingContext2D, t: Tile, s: number, barsBelow: number) {
+  c.globalAlpha = 0.85;
+  for (const [css, p] of t.fillPaths) { c.fillStyle = css; c.fill(p); }
+  c.lineWidth = 1 / s;
+  c.globalAlpha = 1;
+  for (const st of t.strokes.values()) {
+    c.strokeStyle = st.css;
+    let dash: number[] = [];
+    if (st.pat) {
+      const period = st.pat.reduce((a, b) => a + b, 0) * s;
+      if (period >= 4 && period <= 1e5) dash = st.pat.map(x => Math.max(x, x === 0 ? 0.8 / s : 0));
+    }
+    c.setLineDash(dash);
+    for (const p of st.paths) c.stroke(p);
+  }
+  c.setLineDash([]);
+  // texts too small to read: one batch of bars per group
+  c.globalAlpha = 0.5;
+  for (const g of t.texts.values()) if (g.hmax * barsBelow < 1.5) { c.fillStyle = g.css; c.fill(g.bars); }
+  c.globalAlpha = 1;
+}
+
+/**
+ * Zoomed out, a big drawing has millions of path segments on screen and stroking them is what takes the time.
+ * Heavy tiles are then drawn once into a picture at the next power-of-two zoom level and that picture is reused
+ * (slightly reduced) for every redraw at that level: pan stops, edits elsewhere, window switches.
+ */
+function tileImage(st: ImageStore, t: Tile, s: number, dpr: number): TileImage | null {
+  if (t.box.x1 > t.box.x2) return null;
+  const lv = Math.ceil(Math.log2(s)), sl = 2 ** lv;
+  const w = Math.ceil((t.box.x2 - t.box.x1) * sl * dpr) + 2 * PAD, h = Math.ceil((t.box.y2 - t.box.y1) * sl * dpr) + 2 * PAD;
+  if (w > IMG_MAX_SIDE || h > IMG_MAX_SIDE) return null;
+  if (t.img && t.img.lv === lv) { t.img.used = ++st.clock; return t.img; }
+  if (segs(t) < IMG_MIN_SEGS) return null;
+  dropImage(st, t);
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  const c = cv.getContext('2d')!;
+  c.setTransform(dpr * sl, 0, 0, -dpr * sl, PAD - t.box.x1 * sl * dpr, PAD + t.box.y2 * sl * dpr);
+  strokeTile(c, t, sl, sl);
+  t.img = { lv, cv, px: w * h, used: ++st.clock };
+  st.pixels += w * h; st.tiles.add(t);
+  evictImages(st);
+  return t.img;
+}
+
+/** Draw the cached drawing for the world window lo..hi. Returns the number of tiles drawn. */
 export function drawWorldCache(wc: WorldCache, v: CacheTarget, lo: Pt, hi: Pt): number {
   const c = v.ctx, s = v.scale, pad = 4 / s;
   const vis = wc.tiles.filter(t => !(t.box.x1 > hi.x + pad || t.box.x2 < lo.x - pad || t.box.y1 > hi.y + pad || t.box.y2 < lo.y - pad));
@@ -291,28 +360,21 @@ export function drawWorldCache(wc: WorldCache, v: CacheTarget, lo: Pt, hi: Pt): 
   // fills under everything
   screen();
   for (const t of vis) for (const it of t.fills) if (inView(it.b)) v.drawItem(it);
-  // strokes: one transform for the whole drawing
-  c.setTransform(v.dpr * s, 0, 0, -v.dpr * s, v.dpr * v.ox, v.dpr * v.oy);
-  c.globalAlpha = 0.85;
-  for (const t of vis) for (const [css, p] of t.fillPaths) { c.fillStyle = css; c.fill(p); }
-  c.lineWidth = 1 / s;
-  c.globalAlpha = 1;
-  for (const t of vis) {
-    for (const st of t.strokes.values()) {
-      c.strokeStyle = st.css;
-      let dash: number[] = [];
-      if (st.pat) {
-        const period = st.pat.reduce((a, b) => a + b, 0) * s;
-        if (period >= 4 && period <= 1e5) dash = st.pat.map(x => Math.max(x, x === 0 ? 0.8 / s : 0));
-      }
-      c.setLineDash(dash);
-      for (const p of st.paths) c.stroke(p);
+  // heavy tiles from their pictures, the rest stroked in one world transform
+  const imgs = new Map<Tile, TileImage>();
+  if (v.images) for (const t of vis) { const im = tileImage(wc.images, t, s, v.dpr); if (im) imgs.set(t, im); }
+  if (imgs.size) {
+    for (const [t, im] of imgs) {
+      const k = s / 2 ** im.lv; // < 1: the picture is reduced a little
+      const x = v.ox + t.box.x1 * s - (PAD / v.dpr) * k, y = v.oy - t.box.y2 * s - (PAD / v.dpr) * k;
+      c.drawImage(im.cv, x, y, (im.cv.width / v.dpr) * k, (im.cv.height / v.dpr) * k);
     }
   }
-  c.setLineDash([]);
-  // texts too small to read: one batch of bars per group (still in world transform)
+  c.setTransform(v.dpr * s, 0, 0, -v.dpr * s, v.dpr * v.ox, v.dpr * v.oy);
+  for (const t of vis) if (!imgs.has(t)) strokeTile(c, t, s, s);
+  // bars of texts that the pictures (made at a larger zoom) left out
   c.globalAlpha = 0.5;
-  for (const t of vis) for (const g of t.texts.values()) if (g.hmax * s < 1.5) { c.fillStyle = g.css; c.fill(g.bars); }
+  for (const [t, im] of imgs) for (const g of t.texts.values()) if (g.hmax * s < 1.5 && g.hmax * 2 ** im.lv >= 1.5) { c.fillStyle = g.css; c.fill(g.bars); }
   c.globalAlpha = 1;
   // texts, dimensions, points...: per entity, only where they can be seen
   screen();
