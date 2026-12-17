@@ -23,6 +23,10 @@ export interface WorldCache {
   /** Re-emit some entities (or all of a tile's members) into the cache. */
   emitInto: (e: Entity, only: Tile | null, collect?: Set<Tile>) => void;
   ext: Box;
+  /** Entities of the drawing this cache has filed (each has a tile slot, possibly with no tiles). */
+  count: number;
+  /** World area whose picture the last updateWorldCache changed (empty box: nothing; null: unknown). */
+  lastDirty: Box | null;
 }
 /** Which tiles hold each top-level entity (hidden slot). */
 const TILES = Symbol('tiles');
@@ -178,8 +182,14 @@ export function buildWorldCache(d: Drawing): WorldCache | null {
     only = o; collect = c ?? null; topEnt = e;
     try { emit(e, IDENT, 7, 'CONTINUOUS', 0, entBoxCached(d, e)); } finally { only = null; collect = null; topEnt = null; }
   };
-  wc = { d, epoch: d.epoch, tiles, buildMs: 0, emitInto, ext };
+  wc = { d, epoch: d.epoch, tiles, buildMs: 0, emitInto, ext, lastDirty: null, count: 0 };
   for (const e of d.ents) emitInto(e, null);
+  // every entity gets a slot (also those that draw nothing), so updates can tell new entities by count
+  for (const e of d.ents) {
+    const sl = (e as unknown as Record<symbol, TileSlot | undefined>)[TILES];
+    if (!sl || sl.wc !== wc) Object.defineProperty(e, TILES, { value: { wc, tiles: [] }, writable: true, enumerable: false, configurable: true });
+  }
+  wc.count = d.ents.length;
   d.trackedEnts = d.ents;
   wc.buildMs = performance.now() - t0;
   return wc;
@@ -191,21 +201,31 @@ export function buildWorldCache(d: Drawing): WorldCache | null {
  */
 export function updateWorldCache(wc: WorldCache, changed: Set<Entity>, removed: Entity[]): boolean {
   const d = wc.d;
+  wc.lastDirty = null;
   if (d.ents !== d.trackedEnts) return false;
-  // entities added without add() (copies pushed onto the array) have no tiles yet
   const slotOf0 = (e: Entity) => (e as unknown as Record<symbol, TileSlot | undefined>)[TILES];
-  for (const e of d.ents) { const sl = slotOf0(e); if (!sl || sl.wc !== wc) changed.add(e); }
-  if (!changed.size && !removed.length) return true;
+  const known = (e: Entity) => { const sl = slotOf0(e); return !!sl && sl.wc === wc; };
+  // entities added without add() (copies pushed onto the array) have no tiles yet: when the count does not add up,
+  // look at every entity (on big drawings that scan cost more than the rest of the update)
+  const gone = new Set(removed);
+  let added = 0, dropped = 0;
+  for (const e of changed) if (!gone.has(e) && !known(e)) added++;
+  for (const e of gone) if (known(e)) dropped++;
+  let live: Set<Entity> | null = null;
+  if (d.ents.length !== wc.count + added - dropped) {
+    for (const e of d.ents) if (!known(e)) changed.add(e);
+    live = new Set(d.ents);
+  }
+  if (!changed.size && !removed.length) { wc.lastDirty = emptyBox(); return true; }
   if (changed.size + removed.length > 20000) return false;
   const dirty = new Set<Tile>();
   const slotOf = (e: Entity) => (e as unknown as Record<symbol, TileSlot | undefined>)[TILES];
   for (const e of [...removed, ...changed]) {
     const sl = slotOf(e);
-    if (sl && sl.wc === wc) { for (const t of sl.tiles) { dirty.add(t); t.members.delete(e); } sl.tiles = []; }
+    if (sl && sl.wc === wc) { for (const t of sl.tiles) { dirty.add(t); t.members.delete(e); } sl.tiles = []; if (gone.has(e)) sl.wc = null as unknown as WorldCache; }
   }
-  const live = new Set(d.ents);
   for (const e of changed) {
-    if (!live.has(e)) continue;
+    if (live ? !live.has(e) : gone.has(e)) continue;
     dropBox(e);
     const ts = new Set<Tile>();
     wc.emitInto(e, null, ts);
@@ -217,12 +237,26 @@ export function updateWorldCache(wc: WorldCache, changed: Set<Entity>, removed: 
       else Object.defineProperty(e, TILES, { value: { wc, tiles: [t] }, writable: true, enumerable: false, configurable: true });
     }
   }
-  // rebuild dirty tiles from their members, in drawing order
+  // rebuild dirty tiles from their members, in drawing order; the area to repaint covers their old and new extents
+  const area = emptyBox();
+  const grow = (b: Box) => { if (b.x1 <= b.x2) { area.x1 = Math.min(area.x1, b.x1); area.y1 = Math.min(area.y1, b.y1); area.x2 = Math.max(area.x2, b.x2); area.y2 = Math.max(area.y2, b.y2); } };
+  // texts and other per-entity items can be drawn a little outside their estimated boxes (as drawWorldCache allows)
+  const growTile = (t: Tile) => {
+    grow(t.box);
+    const wide = (it: Item) => { const g = it.b.x2 - it.b.x1 + it.b.y2 - it.b.y1; grow({ x1: it.b.x1 - g, y1: it.b.y1 - g, x2: it.b.x2 + g, y2: it.b.y2 + g }); };
+    for (const it of t.items) wide(it);
+    for (const g of t.texts.values()) for (const it of g.items) wide(it);
+    for (const it of t.fills) grow(it.b);
+  };
   for (const t of dirty) {
+    growTile(t);
     t.box = emptyBox(); t.strokes = new Map(); t.fills = []; t.items = []; t.texts = new Map();
     const order = [...t.members];
     for (const e of order) wc.emitInto(e, t);
+    growTile(t);
   }
+  wc.lastDirty = area;
+  wc.count = d.ents.length;
   return true;
 }
 

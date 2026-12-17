@@ -188,37 +188,64 @@ export class View {
     const t0 = performance.now();
     if (!this.scene) this.scene = document.createElement('canvas');
     const W = Math.max(1, Math.round(this.w * this.dpr)), H = Math.max(1, Math.round(this.h * this.dpr));
-    if (this.scene.width !== W || this.scene.height !== H) { this.scene.width = W; this.scene.height = H; }
+    const resized = this.scene.width !== W || this.scene.height !== H;
+    if (resized) { this.scene.width = W; this.scene.height = H; }
     const c = this.ctx = this.scene.getContext('2d')!;
-    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    c.globalAlpha = 1;
-    c.fillStyle = this.bg;
-    c.fillRect(0, 0, this.w, this.h);
     const L = d.layout(d.space);
-    if (L) this.drawPaper(d, L.pw, L.ph, ov);
-    else if (this.grid) this.drawGrid();
-    const lo = this.toWorld(0, this.h), hi = this.toWorld(this.w, 0);
-    let wc: WorldCache | null = null;
+    // display list first: after a tracked edit it tells which part of the picture changed
+    let wc: WorldCache | null = null, dirty: Box | null = null;
     if (!L) {
       // one display list per open drawing; after a tracked edit only the changed tiles are redone
       const old = this.wcs.get(d);
-      if (old && old.epoch === d.epoch && updateWorldCache(old, d.changedForDisplay(), d.removedCache)) wc = old;
+      if (old && old.epoch === d.epoch && updateWorldCache(old, d.changedForDisplay(), d.removedCache)) { wc = old; dirty = old.lastDirty; }
       else { wc = buildWorldCache(d); if (wc) this.wcs.set(d, wc); else this.wcs.delete(d); }
       d.displayCaughtUp();
       this.wc = wc;
     }
+    // same view, same settings, only some entities changed: repaint just that part of the picture
+    const sv = this.sceneView;
+    const restKey = key.slice(key.indexOf('|'));
+    let clip: { x: number; y: number; w: number; h: number } | null = null;
+    if (wc && dirty && !resized && this.sceneD === d && this.sceneKey && this.sceneKey.slice(this.sceneKey.indexOf('|')) === restKey
+      && sv.ox === this.ox && sv.oy === this.oy && sv.scale === this.scale) {
+      if (!(dirty.x1 <= dirty.x2)) clip = { x: 0, y: 0, w: 0, h: 0 }; // nothing visible changed
+      else {
+        const a = this.toScreen({ x: dirty.x1, y: dirty.y2 }), b = this.toScreen({ x: dirty.x2, y: dirty.y1 });
+        const x = Math.max(0, Math.floor(a.x - 4)), y = Math.max(0, Math.floor(a.y - 4));
+        const x2 = Math.min(this.w, Math.ceil(b.x + 4)), y2 = Math.min(this.h, Math.ceil(b.y + 4));
+        if ((x2 - x) * (y2 - y) < this.w * this.h * 0.5) clip = { x, y, w: Math.max(0, x2 - x), h: Math.max(0, y2 - y) };
+      }
+    }
+    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    c.globalAlpha = 1;
+    let lo = this.toWorld(0, this.h), hi = this.toWorld(this.w, 0);
+    if (clip) {
+      if (!clip.w || !clip.h) { this.sceneKey = key; return; }
+      c.save();
+      c.beginPath(); c.rect(clip.x, clip.y, clip.w, clip.h); c.clip();
+      // look further out than the clip: texts can be drawn a little outside their tiles' boxes
+      const m = 40;
+      lo = this.toWorld(clip.x - m, clip.y + clip.h + m); hi = this.toWorld(clip.x + clip.w + m, clip.y - m);
+    }
+    c.fillStyle = this.bg;
+    if (clip) c.fillRect(clip.x, clip.y, clip.w, clip.h); else c.fillRect(0, 0, this.w, this.h);
+    if (L) this.drawPaper(d, L.pw, L.ph, ov);
+    else if (this.grid) this.drawGrid();
     if (!L && wc) {
-      this.drawnCount = drawWorldCache(wc, {
+      const n = drawWorldCache(wc, {
         ctx: c, dpr: this.dpr, scale: this.scale, ox: this.ox, oy: this.oy,
         drawItem: it => this.drawEnt(d, it.e, it.m, it.pc, null, 0, it.lt),
       }, lo, hi);
+      if (!clip) this.drawnCount = n;
       c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     } else this.drawnCount = this.drawVisible(d, d.ents, IDENT, lo, hi);
+    if (clip) c.restore();
     this.ctx = this.screenCtx;
     this.sceneD = d;
     this.sceneKey = key;
     this.sceneView = { ox: this.ox, oy: this.oy, scale: this.scale };
-    this.buildMs = performance.now() - t0;
+    // a partial repaint says nothing about how long the whole picture takes (pan/zoom decide on that)
+    if (!clip) this.buildMs = performance.now() - t0;
   }
 
   /**
