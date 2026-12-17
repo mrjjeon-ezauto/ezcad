@@ -311,6 +311,7 @@ export async function importBytes(bytes: Uint8Array, kind: 'dwg' | 'dxf', wasmDi
   const paper = kind === 'dxf' ? scanDxfPaper(new TextDecoder().decode(bytes)) : undefined;
   if (kind === 'dxf') for (const [n, p] of scanDxfXrefs(new TextDecoder().decode(bytes))) if (!xrefs.has(n)) xrefs.set(n, p);
   const d = fromDatabase(db, paper, groupOf);
+  repairNames(d);
   localizeAtts(d);
   if (kind === 'dxf') {
     // (plot settings texts are taken out after the meshes below)
@@ -330,6 +331,28 @@ export async function importBytes(bytes: Uint8Array, kind: 'dwg' | 'dxf', wasmDi
     else d.blocks.set(n, { name: n, base: { x: 0, y: 0 }, ents: [], xref: { path: p, status: 'unloaded' } });
   }
   return { d, rep: lastReport };
+}
+
+const MANGLED = /_U\+([0-9A-Fa-f]{4})/g;
+const unmangle = (s: string) => s.replace(MANGLED, (_, h) => String.fromCharCode(parseInt(h, 16)));
+/** Drawings saved by EZCAD up to v1.4.4 turned Korean names into _U+XXXX...: give them their names back. */
+export function repairNames(d: Drawing) {
+  const bad = (s: string | undefined) => !!s && /_U\+[0-9A-Fa-f]{4}/.test(s);
+  if (!d.layers.some(l => bad(l.name)) && ![...d.blocks.keys()].some(bad) && !d.textStyles.some(t => bad(t.name)) && !d.dimStyles.some(t => bad(t.name))) return;
+  for (const l of d.layers) l.name = unmangle(l.name);
+  for (const t of d.textStyles) t.name = unmangle(t.name);
+  for (const t of d.dimStyles) t.name = unmangle(t.name);
+  if (bad(d.currentLayer)) d.currentLayer = unmangle(d.currentLayer);
+  const fix = (e: Entity) => {
+    if (bad(e.layer)) e.layer = unmangle(e.layer);
+    if (e.type === 'insert' && bad(e.name)) e.name = unmangle(e.name);
+    if ((e.type === 'text' || e.type === 'dim') && bad(e.style)) e.style = unmangle(e.style!);
+  };
+  const blocks = [...d.blocks.values()];
+  d.blocks.clear();
+  for (const b of blocks) { b.name = unmangle(b.name); b.ents.forEach(fix); d.blocks.set(b.name, b); }
+  d.ents.forEach(fix);
+  for (const L of d.layouts) if (L.ents !== d.ents) L.ents.forEach(fix);
 }
 
 /** For DXF files: which top-level ENTITIES records are in paper space (group 67 = 1), and the paper limits.
@@ -543,7 +566,9 @@ export function paperName(w: number, h: number): string {
   return '사용자';
 }
 
-const safeName = (s: string) => dxfStr(s).replace(/[<>/\\":;?*|=`]/g, '_');
+// characters AutoCAD does not allow in names are replaced first: replacing after encoding turned the backslash of
+// \U+XXXX into '_', and every Korean layer/block name came back as _U+XXXX... (repairNames fixes such files)
+const safeName = (s: string) => dxfStr(s.replace(/[<>/\\":;?*|=`]/g, '_'));
 
 class W {
   out: string[] = [];
