@@ -7,7 +7,7 @@ export class EntMeta {
   /** entBoxCached: drawing epoch, drawing and box. */
   bEp = -1; bD: object | null = null; b: unknown = null;
   /** worldcache: display list and tiles holding the entity. */
-  tWc: object | null = null; tiles: unknown[] | null = null;
+  tWc: object | null = null; tiles: unknown = null;
   /** undo: drawing epoch and JSON text of the entity. */
   sEp = -1; s: string | null = null;
 }

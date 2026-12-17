@@ -229,10 +229,69 @@ export function insertMatrix(e: { p: Pt; sx: number; sy: number; rot: number }, 
   return m;
 }
 
-export function entBox(d: Drawing, e: Entity): Box {
+/** Add an arc (CCW from a1 to a2) to a box: its ends and the quadrant points it passes. */
+export function arcBoxAdd(b: Box, c: Pt, r: number, a1: number, a2: number) {
+  const sw = arcSweep({ a1, a2 });
+  if (sw >= TAU - 1e-9) { boxAdd(b, { x: c.x - r, y: c.y - r }); boxAdd(b, { x: c.x + r, y: c.y + r }); return; }
+  boxAdd(b, polar(c, r, a1)); boxAdd(b, polar(c, r, a1 + sw));
+  for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2; if (normAng(a - a1) <= sw) boxAdd(b, polar(c, r, a)); }
+}
+
+// box of a block's own entities, in block coordinates (inserts transform its corners)
+const blockBoxes = new WeakMap<object, { d: Drawing; ep: number; ents: Entity[]; n: number; b: Box | null }>();
+function blockBox(d: Drawing, blk: { ents: Entity[] }, depth: number): Box | null {
+  const c = blockBoxes.get(blk);
+  if (c && c.d === d && c.ep === d.epoch && c.ents === blk.ents && c.n === blk.ents.length) return c.b;
+  const rec = { d, ep: d.epoch, ents: blk.ents, n: blk.ents.length, b: null as Box | null };
+  blockBoxes.set(blk, rec); // a block that inserts itself sees no box instead of recursing
   const b = emptyBox();
-  for (const path of entPaths(d, e)) for (const p of path) boxAdd(b, p);
+  for (const be of blk.ents) { const x = entBoxAt(d, be, depth + 1); if (boxValid(x)) { boxAdd(b, { x: x.x1, y: x.y1 }); boxAdd(b, { x: x.x2, y: x.y2 }); } }
+  rec.b = boxValid(b) ? b : null;
+  return rec.b;
+}
+
+function entBoxAt(d: Drawing, e: Entity, depth: number): Box {
+  const b = emptyBox();
+  switch (e.type) {
+    case 'line': boxAdd(b, e.p1); boxAdd(b, e.p2); return b;
+    case 'circle': boxAdd(b, { x: e.c.x - e.r, y: e.c.y - e.r }); boxAdd(b, { x: e.c.x + e.r, y: e.c.y + e.r }); return b;
+    case 'arc': arcBoxAdd(b, e.c, e.r, e.a1, e.a2); return b;
+    case 'poly': {
+      const n = e.pts.length;
+      for (const p of e.pts) boxAdd(b, p);
+      const cnt = e.closed ? n : n - 1;
+      for (let i = 0; i < cnt; i++) {
+        const bu = e.bulges[i] || 0;
+        if (Math.abs(bu) < 1e-9) continue;
+        const p1 = e.pts[i], p2 = e.pts[(i + 1) % n];
+        if (dist(p1, p2) < EPS) continue;
+        const a = bulgeArc(p1, p2, bu);
+        arcBoxAdd(b, a.c, a.r, a.a1, a.a2);
+      }
+      return b;
+    }
+    case 'text': {
+      const w = textWidth(e.text, e.h) * (e.wf ?? d.textStyle(e.style).width ?? 1);
+      const x0 = e.align === 1 ? -w / 2 : e.align === 2 ? -w : 0, cs = Math.cos(e.rot), sn = Math.sin(e.rot);
+      for (const [x, y] of [[x0, 0], [x0 + w, 0], [x0 + w, e.h], [x0, e.h]]) boxAdd(b, { x: e.p.x + x * cs - y * sn, y: e.p.y + x * sn + y * cs });
+      return b;
+    }
+    case 'insert': {
+      const blk = d.blocks.get(e.name);
+      const bb = blk && depth <= 8 ? blockBox(d, blk, depth) : null;
+      if (!blk || !bb) { boxAdd(b, e.p); return b; }
+      const m = insertMatrix(e, blk.base);
+      for (const p of [{ x: bb.x1, y: bb.y1 }, { x: bb.x2, y: bb.y1 }, { x: bb.x2, y: bb.y2 }, { x: bb.x1, y: bb.y2 }]) boxAdd(b, apply(m, p));
+      return b;
+    }
+  }
+  for (const path of entPaths(d, e, depth)) for (const p of path) boxAdd(b, p);
   return b;
+}
+
+/** Bounding box of an entity (an insert's is its block's box carried over, a little loose when rotated). */
+export function entBox(d: Drawing, e: Entity): Box {
+  return entBoxAt(d, e, 0);
 }
 
 // cached boxes live in the entity's hidden slot (meta.ts; a WeakMap with hundreds of thousands of keys makes

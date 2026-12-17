@@ -9,7 +9,7 @@ import { ltPattern } from './styles';
 import { attrTextEnts } from './electrical';
 import {
   apply, arcPoints, polySegs, insertMatrix, matMul, IDENT, type Mat, matScaleFactor, entBox, entBoxCached, dropBox,
-  emptyBox, type Box, textWidth,
+  emptyBox, type Box, textWidth, normAng, bulgeArc,
 } from './geom';
 import type { TextEnt } from './model';
 
@@ -34,8 +34,23 @@ export interface WorldCache {
 }
 /** Which tiles hold each top-level entity (hidden slot). */
 // which tiles hold each top-level entity: the entity's hidden slot (meta.ts) tWc + tiles
-const tilesOf = (e: Entity, wc: WorldCache): Tile[] | null => { const m = metaOf(e); return m && m.tWc === wc ? m.tiles as Tile[] : null; };
-const setTiles = (e: Entity, wc: WorldCache | null, tiles: Tile[]) => { const m = meta(e); m.tWc = wc; m.tiles = tiles; };
+// An entity's tiles are kept as one Tile (the common case: no array per entity) or an array of them.
+const NO_TILES: Tile[] = [];
+const tilesOf = (e: Entity, wc: WorldCache): Tile[] | null => {
+  const m = metaOf(e);
+  if (!m || m.tWc !== wc) return null;
+  return Array.isArray(m.tiles) ? m.tiles as Tile[] : m.tiles ? [m.tiles as Tile] : NO_TILES;
+};
+const setTiles = (e: Entity, wc: WorldCache | null, tiles: Tile[]) => {
+  const m = meta(e); m.tWc = wc; m.tiles = tiles.length === 1 ? tiles[0] : tiles.length ? tiles : null;
+};
+/** Note that `e` has a piece in tile `t`. */
+const addTile = (e: Entity, wc: WorldCache, t: Tile) => {
+  const m = meta(e);
+  if (m.tWc !== wc || !m.tiles) { m.tWc = wc; m.tiles = t; return; }
+  const cur = m.tiles as Tile | Tile[];
+  if (Array.isArray(cur)) { if (!cur.includes(t)) cur.push(t); } else if (cur !== t) m.tiles = [cur, t];
+};
 
 const G = 24; // tiles per side
 const CHUNK = 1500; // segments per path before starting a new one (very long paths stroke slowly)
@@ -47,6 +62,13 @@ const boxOf = (m: Mat, b: Box): Box => {
 };
 
 /** null when the drawing needs exact draw order (wipeouts) or is in paper space: the caller draws entity by entity. */
+/** Scale factor of `m` when it keeps circles round (rotation, uniform scale, mirror), else 0. */
+function similar(m: Mat): number {
+  if (m === IDENT) return 1;
+  const sx = Math.hypot(m[0], m[1]), sy = Math.hypot(m[2], m[3]);
+  return Math.abs(sx - sy) <= 1e-9 * Math.max(sx, sy) && Math.abs(m[0] * m[2] + m[1] * m[3]) <= 1e-9 * sx * sy ? sx : 0;
+}
+
 export function buildWorldCache(d: Drawing): WorldCache | null {
   if (d.space) return null;
   const t0 = performance.now();
@@ -80,9 +102,7 @@ export function buildWorldCache(d: Drawing): WorldCache | null {
     if (b.x1 <= b.x2) { t.box.x1 = Math.min(t.box.x1, b.x1); t.box.y1 = Math.min(t.box.y1, b.y1); t.box.x2 = Math.max(t.box.x2, b.x2); t.box.y2 = Math.max(t.box.y2, b.y2); }
     if (topEnt && !only) {
       t.members.add(topEnt);
-      const ts = tilesOf(topEnt, wc);
-      if (ts) { if (!ts.includes(t)) ts.push(t); }
-      else setTiles(topEnt, wc, [t]);
+      addTile(topEnt, wc, t);
     }
     return t;
   };
@@ -99,6 +119,28 @@ export function buildWorldCache(d: Drawing): WorldCache | null {
     if (!s) { s = { css, pat: pat.length ? pat.map(v => Math.abs(v) * kk) : null, paths: [new Path2D()], n: 0 }; t.strokes.set(key, s); }
     else if (s.n > CHUNK) { s.paths.push(new Path2D()); s.n = 0; }
     return s;
+  };
+  /** Arc of circle (c, r), CCW from a1 to a2 (reversed: drawn from a2 back to a1), as a true arc when `m` keeps
+   *  circles round. `start` = begin a new subpath at the arc's first point. False when `m` is not a similarity. */
+  const arcTo = (s: Stroke, m: Mat, c: Pt, r: number, a1: number, a2: number, reversed: boolean, start: boolean): boolean => {
+    const k = similar(m);
+    if (!k) return false;
+    const p = s.paths[s.paths.length - 1];
+    let sw = normAng(a2 - a1); if (sw < 1e-12) sw = Math.PI * 2;
+    let from = reversed ? a1 + sw : a1, to = reversed ? a1 : a1 + sw, ccw = reversed;
+    let cx = c.x, cy = c.y, rr = r;
+    if (m !== IDENT) {
+      const w = apply(m, c); cx = w.x; cy = w.y; rr = r * k;
+      const ang = (a: number) => Math.atan2(m[1] * Math.cos(a) + m[3] * Math.sin(a), m[0] * Math.cos(a) + m[2] * Math.sin(a));
+      const mirror = m[0] * m[3] - m[1] * m[2] < 0;
+      const f = ang(from);
+      to = mirror ? f + (from - to) : f + (to - from); from = f;
+      if (mirror) ccw = !ccw;
+    }
+    if (start) p.moveTo(cx + rr * Math.cos(from), cy + rr * Math.sin(from));
+    p.arc(cx, cy, rr, from, to, ccw);
+    s.n += 16;
+    return true;
   };
   const poly = (s: Stroke, pts: Pt[], m: Mat, close = false) => {
     const p = s.paths[s.paths.length - 1];
@@ -118,7 +160,8 @@ export function buildWorldCache(d: Drawing): WorldCache | null {
     const w = textWidth(t.text, t.h) * (t.wf ?? d.textStyle(t.style).width ?? 1), x0 = t.align === 1 ? -w / 2 : t.align === 2 ? -w : 0;
     const cs = Math.cos(t.rot), sn = Math.sin(t.rot);
     const q = [[x0, 0], [x0 + w, 0], [x0 + w, t.h], [x0, t.h]].map(([x, y]) => apply(m, { x: t.p.x + x * cs - y * sn, y: t.p.y + x * sn + y * cs }));
-    g.bars.moveTo(q[0].x, q[0].y); for (let i = 1; i < 4; i++) g.bars.lineTo(q[i].x, q[i].y); g.bars.closePath();
+    // filled only: fill() closes each quad itself (closePath on a big Path2D costs more than the lines)
+    g.bars.moveTo(q[0].x, q[0].y); for (let i = 1; i < 4; i++) g.bars.lineTo(q[i].x, q[i].y);
   };
 
   const emit = (e: Entity, m: Mat, pc: number, plt: string, depth: number, b: Box) => {
@@ -131,9 +174,8 @@ export function buildWorldCache(d: Drawing): WorldCache | null {
         const s = stroke(t, aciToCss(aci), lt, d.ltscale * matScaleFactor(m));
         if (e.type === 'line') poly(s, [e.p1, e.p2], m);
         else if (e.type === 'circle') {
-          if (m === IDENT) { const p = s.paths[s.paths.length - 1]; p.moveTo(e.c.x + e.r, e.c.y); p.arc(e.c.x, e.c.y, e.r, 0, Math.PI * 2); s.n += 32; }
-          else poly(s, arcPoints(e.c, e.r, 0, Math.PI * 2, 72), m, true);
-        } else if (e.type === 'arc') poly(s, arcPoints(e.c, e.r, e.a1, e.a2), m);
+          if (!arcTo(s, m, e.c, e.r, 0, Math.PI * 2, false, true)) poly(s, arcPoints(e.c, e.r, 0, Math.PI * 2, 72), m, true);
+        } else if (e.type === 'arc') { if (!arcTo(s, m, e.c, e.r, e.a1, e.a2, false, true)) poly(s, arcPoints(e.c, e.r, e.a1, e.a2), m); }
         else if (e.type === 'ellipse') {
           const p = s.paths[s.paths.length - 1];
           const rx = Math.hypot(e.major.x, e.major.y), rot = Math.atan2(e.major.y, e.major.x);
@@ -147,13 +189,28 @@ export function buildWorldCache(d: Drawing): WorldCache | null {
             p.addPath(q, new DOMMatrix([m[0], m[1], m[2], m[3], m[4], m[5]])); s.n += 32;
           }
         } else {
-          const pts: Pt[] = [];
-          for (const sg of polySegs(e.pts, e.bulges, e.closed)) {
-            let q = sg.kind === 'l' ? [sg.p1, sg.p2] : arcPoints(sg.c, sg.r, sg.a1, sg.a2);
-            if (sg.kind === 'a' && Math.hypot(q[0].x - sg.p1.x, q[0].y - sg.p1.y) > Math.hypot(q[0].x - sg.p2.x, q[0].y - sg.p2.y)) q = q.reverse();
-            pts.push(...(pts.length ? q.slice(1) : q));
+          const sim = similar(m);
+          if (sim && !e.bulges.some(v => v)) poly(s, e.pts, m, e.closed && e.pts.length > 2);
+          else if (sim) {
+            // straight runs as lines, bulges as true arcs
+            const p = s.paths[s.paths.length - 1];
+            const n = e.pts.length, cnt = e.closed ? n : n - 1;
+            if (n) { const w = m === IDENT ? e.pts[0] : apply(m, e.pts[0]); p.moveTo(w.x, w.y); }
+            for (let i = 0; i < cnt; i++) {
+              const p1 = e.pts[i], p2 = e.pts[(i + 1) % n], bu = e.bulges[i] || 0;
+              const a = Math.abs(bu) < 1e-9 || (p1.x === p2.x && p1.y === p2.y) ? null : bulgeArc(p1, p2, bu);
+              if (!a || !arcTo(s, m, a.c, a.r, a.a1, a.a2, bu < 0, false)) { const w = m === IDENT ? p2 : apply(m, p2); p.lineTo(w.x, w.y); }
+            }
+            s.n += n + 8;
+          } else {
+            const pts: Pt[] = [];
+            for (const sg of polySegs(e.pts, e.bulges, e.closed)) {
+              let q = sg.kind === 'l' ? [sg.p1, sg.p2] : arcPoints(sg.c, sg.r, sg.a1, sg.a2);
+              if (sg.kind === 'a' && Math.hypot(q[0].x - sg.p1.x, q[0].y - sg.p1.y) > Math.hypot(q[0].x - sg.p2.x, q[0].y - sg.p2.y)) q = q.reverse();
+              pts.push(...(pts.length ? q.slice(1) : q));
+            }
+            if (pts.length) poly(s, pts, m);
           }
-          if (pts.length) poly(s, pts, m);
         }
         return;
       }
@@ -177,8 +234,8 @@ export function buildWorldCache(d: Drawing): WorldCache | null {
           const css = aciToCss(d.colorOf(e, pc));
           let p = tile.fillPaths.get(css);
           if (!p) tile.fillPaths.set(css, p = new Path2D());
+          // no closePath: fill() closes the loop, and closePath on a big Path2D is slow
           e.loops[0].forEach((q, i) => { const w = m === IDENT ? q : apply(m, q); if (i) p!.lineTo(w.x, w.y); else p!.moveTo(w.x, w.y); });
-          p.closePath();
         } else if (e.type === 'fill') tile.fills.push(it);
         else tile.items.push(it);
       }
@@ -238,8 +295,8 @@ export function updateWorldCache(wc: WorldCache, changed: Set<Entity>, removed: 
     const ts = new Set<Tile>();
     wc.emitInto(e, null, ts);
     const list: Tile[] = [];
-    setTiles(e, wc, list);
     for (const t of ts) { t.members.add(e); dirty.add(t); list.push(t); }
+    setTiles(e, wc, list);
   }
   // rebuild dirty tiles from their members, in drawing order; the area to repaint covers their old and new extents
   const area = emptyBox();
