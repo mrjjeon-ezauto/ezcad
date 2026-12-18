@@ -6,7 +6,6 @@ import type { Editor } from './editor';
 import type { Drawing, Entity, InsertEnt } from './model';
 import { modal } from './dialogs';
 import { entBoxCached, dropBox } from './geom';
-import { showHelp } from './help';
 
 export interface FindOpts {
   find: string;
@@ -115,6 +114,10 @@ export function applyReplace(h: Hit, re: RegExp, rep: string): boolean {
   dropBox(e);
   return true;
 }
+
+/** Opens the help window (set by main.ts; help.ts pulls in the ribbon, which needs a browser). */
+let openHelp: ((at: string) => void) | null = null;
+export function setFindHelp(fn: (at: string) => void) { openHelp = fn; }
 
 const KIND_KO: Record<HitKind, string> = { text: '문자', dim: '치수', attr: '속성', block: '블록 안' };
 const PREF_KEY = 'ezcad.find';
@@ -275,6 +278,6 @@ export async function findDialog(ed: Editor) {
     close(); ed.onChange(); ed.redrawView();
   };
   btn('close').onclick = close;
-  btn('help').onclick = () => showHelp('find');
+  btn('help').onclick = () => openHelp?.('find');
   setTimeout(() => { q('find').focus(); q('find').select(); }, 0);
 }

@@ -1,5 +1,6 @@
 import { ALL_SNAPS, SNAP_LABELS, type SnapKind } from './snap';
 import { showHelp, setHelpRunner } from './help';
+import { setFindHelp } from './findreplace';
 import { modal } from './dialogs';
 import { registerXrefCommands, loadAllXrefs } from './xref';
 import { registerLayoutCommands, renderLayoutTabs, switchSpace, viewportAt, zoomViewport } from './layouts';
@@ -725,6 +726,7 @@ function submitCmdLine() {
 }
 
 registerCommand({ name: 'HELP', ko: '도움말', aliases: ['?', 'F1'], viewOnly: true, fn: async () => { showHelp(); } });
+setFindHelp(showHelp);
 setHelpRunner(name => { const def = findCommand(name); if (def) startCommand(def); });
 
 cmdInput.addEventListener('keydown', ev => {
