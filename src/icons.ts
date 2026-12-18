@@ -60,6 +60,7 @@ const I: Record<string, string> = {
   OPTIONS: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
   HELP: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7V14M12 17.5v.5"/>',
   ABOUT: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
+  QUIT: '<path d="M12 3v8"/><path d="M7 6.3a8 8 0 1 0 10 0"/>',
   ELLIPSE: '<ellipse cx="12" cy="12" rx="9" ry="5.5"/>',
   SPLINE: '<path d="M3 17c3-9 6-9 9-3s6 6 9-6"/>',
   DONUT: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/>',
