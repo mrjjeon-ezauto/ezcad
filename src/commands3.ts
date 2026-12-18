@@ -8,6 +8,7 @@ import {
 } from './geom';
 import { registerCommand, type Cmd } from './commands';
 import { modal } from './dialogs';
+import { findDialog } from './findreplace';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 const isPt = (p: Pt | string | null): p is Pt => !!p && typeof p !== 'string';
@@ -413,55 +414,8 @@ const QSELECT: Cmd = async ed => {
   };
 };
 
-// ======================= FIND (find & replace) =======================
-const FIND: Cmd = async ed => {
-  const d = ed.d;
-  const { box, close } = modal(`
-    <h3>찾기 및 바꾸기 (FIND)</h3>
-    <div class="form">
-      <label>찾을 문자<input name="f"/></label>
-      <label>바꿀 문자<input name="r"/></label>
-      <label class="chk"><input name="attr" type="checkbox" checked/> 블록 속성 값도 포함</label>
-      <label class="chk"><input name="case" type="checkbox"/> 대소문자 구분</label>
-    </div>
-    <p class="hint" name="res"></p>
-    <div class="row"><button class="primary" data-a="find">모두 찾기 (선택)</button><button data-a="replace">모두 바꾸기</button><button data-a="close">닫기</button></div>`, 440);
-  const q = (n: string) => box.querySelector(`[name=${n}]`) as HTMLInputElement;
-  box.querySelectorAll('input').forEach(i => i.addEventListener('keydown', ev => ev.stopPropagation()));
-  const res = box.querySelector('[name=res]') as HTMLElement;
-  const matches = (s: string) => q('case').checked ? s.includes(q('f').value) : s.toUpperCase().includes(q('f').value.toUpperCase());
-  const replace = (s: string) => {
-    const f = q('f').value;
-    if (!f) return s;
-    const re = new RegExp(f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), q('case').checked ? 'g' : 'gi');
-    return s.replace(re, q('r').value);
-  };
-  box.querySelector<HTMLButtonElement>('[data-a=close]')!.onclick = close;
-  box.querySelector<HTMLButtonElement>('[data-a=find]')!.onclick = () => {
-    if (!q('f').value) return;
-    ed.ov.selection.clear();
-    for (const e of d.ents) {
-      if (e.type === 'text' && matches(e.text)) ed.ov.selection.add(e.id);
-      else if (q('attr').checked && e.type === 'insert' && Object.values(e.attrs ?? {}).some(matches)) ed.ov.selection.add(e.id);
-    }
-    res.textContent = `${ed.ov.selection.size}개 찾음 (선택됨)`;
-    ed.onChange(); ed.redraw();
-  };
-  box.querySelector<HTMLButtonElement>('[data-a=replace]')!.onclick = () => {
-    if (!q('f').value) return;
-    d.checkpoint();
-    let n = 0;
-    for (const e of d.ents) {
-      if (e.type === 'text' && matches(e.text)) { e.text = replace(e.text); n++; }
-      else if (q('attr').checked && e.type === 'insert' && e.attrs && Object.values(e.attrs).some(matches)) {
-        e.attrs = Object.fromEntries(Object.entries(e.attrs).map(([k, v]) => [k, matches(v) ? replace(v) : v])); n++;
-      }
-    }
-    res.textContent = `${n}개 바꿈`;
-    ed.modified(); ed.redraw();
-  };
-  setTimeout(() => q('f').focus(), 0);
-};
+// ======================= FIND (find & replace): src/findreplace.ts =======================
+const FIND: Cmd = async ed => { await findDialog(ed); };
 
 // ======================= DIMORDINATE / QDIM =======================
 function addAnon(d: Drawing, ents: Entity[], layer: string, color: number) {

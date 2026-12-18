@@ -1,10 +1,11 @@
 import { ALL_SNAPS, SNAP_LABELS, type SnapKind } from './snap';
+import { showHelp, setHelpRunner } from './help';
 import { modal } from './dialogs';
 import { registerXrefCommands, loadAllXrefs } from './xref';
 import { registerLayoutCommands, renderLayoutTabs, switchSpace, viewportAt, zoomViewport } from './layouts';
 import { registerStyleCommands, ltOptions } from './stylecmds';
 import { Editor } from './editor';
-import { COMMANDS, findCommand, runCommand, registerCommand, type CmdDef } from './commands';
+import { findCommand, runCommand, registerCommand, type CmdDef } from './commands';
 import { icon } from './icons';
 import { renderAppBar, renderTabs as renderRibbonTabs, renderRibbon, renderFloats, resetFloats, resetRibbonCustom, highlight, type RibbonHost } from './ribbon';
 import { aciToCss, ACI_NAMES } from './aci';
@@ -719,15 +720,12 @@ function submitCmdLine() {
   const s = t.trim();
   if (!s) { if (lastCmd) startCommand(lastCmd); return; }
   const def = findCommand(s);
-  if (!def) { ed.log(`알 수 없는 명령 "${s}". HELP 를 입력하면 명령 목록을 볼 수 있습니다.`); return; }
+  if (!def) { ed.log(`알 수 없는 명령 "${s}". F1 (HELP) 도움말에서 명령을 찾아볼 수 있습니다.`); return; }
   startCommand(def);
 }
 
-registerCommand({
-  name: 'HELP', ko: '명령 목록', aliases: ['?'], fn: async () => {
-    ed.log(COMMANDS.map(c => `${c.name}${c.aliases.length ? '(' + c.aliases.join(',') + ')' : ''}=${c.ko}`).join('  '));
-  },
-});
+registerCommand({ name: 'HELP', ko: '도움말', aliases: ['?', 'F1'], viewOnly: true, fn: async () => { showHelp(); } });
+setHelpRunner(name => { const def = findCommand(name); if (def) startCommand(def); });
 
 cmdInput.addEventListener('keydown', ev => {
   if (ev.key === 'Enter') { ev.preventDefault(); submitCmdLine(); }
@@ -738,6 +736,7 @@ cmdInput.addEventListener('keydown', ev => {
 
 // keyboard anywhere -> command line (AutoCAD style)
 window.addEventListener('keydown', ev => {
+  if (ev.key === 'F1' && !ev.ctrlKey && !ev.metaKey && !document.querySelector('.helpdlg')) { ev.preventDefault(); showHelp(ed.cmdName ?? undefined); return; }
   if (document.querySelector('.dlg-back')) return;
   if ((ev.target as HTMLElement).tagName === 'INPUT' && ev.target !== cmdInput) return;
   if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Tab') { ev.preventDefault(); cycleDoc(ev.shiftKey ? -1 : 1); return; }
@@ -1206,7 +1205,7 @@ resize();
 ed.onPrompt('명령:');
 ed.onChange();
 ed.redraw();
-ed.log(`EZCAD v${VERSION} 시작. 명령을 입력하거나 위 아이콘을 누르세요. (예: L 선, C 원, TR 자르기, HELP 명령 목록)`);
+ed.log(`EZCAD v${VERSION} 시작. 명령을 입력하거나 위 아이콘을 누르세요. (예: L 선, C 원, TR 자르기, F1 도움말)`);
 canvas.focus();
 if (isTauri) {
   setTimeout(autoUpdate, 1500);
