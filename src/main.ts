@@ -32,7 +32,7 @@ import * as pdfjs from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
   saveBinary, listPrinters,
-  isTauri, isMobile, openFileDialog, readPath, saveDialog, writeDrawing, findOdaConverter, setWindowTitle, checkForUpdate, openUrl, type DwgVersion,
+  isTauri, isMobile, openFileDialog, readPath, saveDialog, writeDrawing, findOdaConverter, setWindowTitle, quitApp, checkForUpdate, openUrl, type DwgVersion,
 } from './platform';
 
 declare const __APP_VERSION__: string;
@@ -223,6 +223,30 @@ async function closeDoc(doc: Doc): Promise<boolean> {
   return true;
 }
 
+/** Ask about every unsaved drawing before the program ends (AutoCAD: "변경 내용을 저장하시겠습니까?"). */
+async function confirmQuit(): Promise<boolean> {
+  stashDoc();
+  for (const doc of [...docs]) {
+    if (!doc.dirty) continue;
+    activate(doc);
+    if (!(await confirmDiscard())) return false;
+    stashDoc();
+  }
+  return true;
+}
+
+let quitting = false;
+/** Window close button, Cmd+Q / Alt+F4 and the QUIT command all end here. */
+async function requestQuit() {
+  if (quitting) return;
+  quitting = true;
+  try {
+    if (ed.busy) ed.escape();
+    if (!(await confirmQuit())) { ed.log('종료를 취소했습니다.'); return; }
+    await quitApp();
+  } finally { quitting = false; }
+}
+
 /** Prepare a big drawing's undo texts in idle slices, so the first edit after opening does not stall. */
 function warmUndoSoon(d: Drawing) {
   const step = () => { if (!docs.some(x => x.d === d) && ed.d !== d) return; if (!d.warmUndo(10)) setTimeout(step, 25); };
@@ -313,6 +337,7 @@ registerCommand({ name: 'NEW', ko: '새 도면', aliases: ['QNEW'], fn: async ()
 registerCommand({ name: 'OPEN', ko: '열기', aliases: [], fn: async () => { const f = await openFileDialog(); if (f) await openDrawing(f); } });
 registerCommand({ name: 'CLOSE', ko: '도면 닫기', aliases: [], fn: async () => { await closeDoc(cur); } });
 registerCommand({ name: 'CLOSEALL', ko: '모든 도면 닫기', aliases: [], fn: async () => { for (const doc of [...docs]) if (!(await closeDoc(doc))) return; } });
+registerCommand({ name: 'QUIT', ko: '프로그램 종료', aliases: ['EXIT'], fn: async () => { await requestQuit(); } });
 registerCommand({ name: 'NEXTDOC', ko: '다음 도면', aliases: [], fn: async () => { cycleDoc(1); } });
 registerCommand({ name: 'PREVDOC', ko: '이전 도면', aliases: [], fn: async () => { cycleDoc(-1); } });
 registerCommand({ name: 'QSAVE', ko: '저장', aliases: ['SAVE'], fn: async () => { await save(false); } });
@@ -1220,6 +1245,7 @@ async function openPendingFiles() {
   const openPaths = async (paths: string[]) => {
     for (const p of paths) await openDrawing({ name: p.split(/[\\/]/).pop() || p, path: p, bytes: await readPath(p) });
   };
+  await listen('quit-requested', () => { void requestQuit(); });
   await listen<string[]>('open-files', ev => { invoke<string[]>('take_pending_files'); openPaths(ev.payload); });
   const pending = await invoke<string[]>('take_pending_files');
   if (pending.length) await openPaths(pending);

@@ -1,8 +1,40 @@
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+#[cfg(desktop)]
+use tauri::Emitter;
 #[cfg(target_os = "macos")]
-use tauri::{Emitter, Manager};
+use tauri::Manager;
+
+/// Set once the UI has asked about unsaved drawings; until then closing the window or quitting is held back.
+static QUIT_OK: AtomicBool = AtomicBool::new(false);
+
+/// Called by the UI after every unsaved drawing was saved or discarded.
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    QUIT_OK.store(true, Ordering::SeqCst);
+    app.exit(0);
+}
+
+/// macOS: the stock "Quit" item ends the app at once, so use our own item that asks the UI first.
+/// No "Close Window" item either: Cmd+W belongs to the drawing tabs (CLOSE).
+#[cfg(target_os = "macos")]
+fn mac_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem as P, Submenu};
+    let quit = MenuItem::with_id(app, "ezcad-quit", "EZCAD 종료", true, Some("CmdOrCtrl+Q"))?;
+    let app_menu = Submenu::with_items(app, "EZCAD", true, &[
+        &P::about(app, None, None)?, &P::separator(app)?, &P::services(app, None)?, &P::separator(app)?,
+        &P::hide(app, None)?, &P::hide_others(app, None)?, &P::show_all(app, None)?, &P::separator(app)?, &quit,
+    ])?;
+    let edit = Submenu::with_items(app, "Edit", true, &[
+        &P::undo(app, None)?, &P::redo(app, None)?, &P::separator(app)?,
+        &P::cut(app, None)?, &P::copy(app, None)?, &P::paste(app, None)?, &P::select_all(app, None)?,
+    ])?;
+    let view = Submenu::with_items(app, "View", true, &[&P::fullscreen(app, None)?])?;
+    let window = Submenu::with_items(app, "Window", true, &[&P::minimize(app, None)?, &P::maximize(app, None)?])?;
+    Menu::with_items(app, &[&app_menu, &edit, &view, &window])
+}
 
 /// Files passed on the command line or via macOS "Open With" before the UI was ready.
 struct PendingFiles(Mutex<Vec<String>>);
@@ -268,6 +300,24 @@ pub fn run() {
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init());
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(|app| mac_menu(app))
+        .on_menu_event(|app, ev| {
+            if ev.id().as_ref() == "ezcad-quit" {
+                let _ = app.emit("quit-requested", ());
+            }
+        });
+    #[cfg(desktop)]
+    let builder = builder.on_window_event(|window, event| {
+        // window close button / Alt+F4: let the UI ask about unsaved drawings first
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            if !QUIT_OK.load(Ordering::SeqCst) {
+                api.prevent_close();
+                let _ = window.emit("quit-requested", ());
+            }
+        }
+    });
     let app = builder
         .manage(PendingFiles(Mutex::new(initial)))
         .invoke_handler(tauri::generate_handler![
@@ -278,12 +328,22 @@ pub fn run() {
             open_url,
             open_path,
             list_printers,
-            print_pdf
+            print_pdf,
+            quit_app
         ])
         .build(tauri::generate_context!())
         .expect("error while building EZCAD");
 
     app.run(|_handle, _event| {
+        // a quit that did not come from our own code (e.g. the Dock's Quit, logout): ask the UI first.
+        // Restarts after an update carry an exit code and pass through.
+        #[cfg(desktop)]
+        if let tauri::RunEvent::ExitRequested { code: None, api, .. } = &_event {
+            if !QUIT_OK.load(Ordering::SeqCst) {
+                api.prevent_exit();
+                let _ = _handle.emit("quit-requested", ());
+            }
+        }
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Opened { urls } = &_event {
             let files: Vec<String> = urls
