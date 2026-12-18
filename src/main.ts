@@ -243,6 +243,7 @@ function loadDrawing(d: Drawing, name: string | null, path: string | null) {
   warmUndoSoon(d);
   ed.view.zoomExtents(ed.d);
   ed.redraw();
+  requestAnimationFrame(resize); // fresh surface once the new tab and log line are laid out
 }
 
 function cycleDoc(step: number) {
@@ -1140,6 +1141,20 @@ registerCommand({
   },
 });
 window.addEventListener('resize', resize);
+// The drawing area can change size without the window changing (ribbon height, a panel, the tab bar):
+// follow the canvas box itself, or the picture is stretched and the uncovered strip keeps old pixels.
+let resizeQueued = false;
+const resizeSoon = () => { if (!resizeQueued) { resizeQueued = true; requestAnimationFrame(() => { resizeQueued = false; resize(); }); } };
+new ResizeObserver(resizeSoon).observe($('#canvaswrap'));
+// moving the window to a screen with another pixel density
+(function watchDpr() {
+  matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`).addEventListener('change', () => { resizeSoon(); watchDpr(); }, { once: true });
+})();
+// After a dialog closes (open file, PDF page, messages...) paint the drawing area on a fresh surface:
+// the Mac web view sometimes left part of the dialog or the old picture on screen until the window was resized.
+new MutationObserver(recs => {
+  if (recs.some(r => [...r.removedNodes].some(n => n instanceof HTMLElement && n.classList.contains('dlg-back')))) resizeSoon();
+}).observe(document.body, { childList: true });
 
 
 window.addEventListener('beforeunload', ev => { stashDoc(); if (docs.some(x => x.dirty) && !isTauri) { ev.preventDefault(); } });
