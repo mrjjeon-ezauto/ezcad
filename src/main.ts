@@ -4,12 +4,13 @@ import { setFindHelp } from './findreplace';
 import { modal } from './dialogs';
 import { registerXrefCommands, loadAllXrefs } from './xref';
 import { registerLayoutCommands, renderLayoutTabs, switchSpace, viewportAt, zoomViewport } from './layouts';
-import { registerStyleCommands, ltOptions } from './stylecmds';
+import { registerStyleCommands, ltOptions, ltSwatch } from './stylecmds';
 import { Editor } from './editor';
 import { findCommand, runCommand, registerCommand, type CmdDef } from './commands';
 import { icon } from './icons';
 import { renderAppBar, renderTabs as renderRibbonTabs, renderRibbon, renderFloats, resetFloats, resetRibbonCustom, highlight, type RibbonHost } from './ribbon';
 import { aciToCss, ACI_NAMES } from './aci';
+import { richSelect, syncRichSelect } from './richselect';
 import { BYLAYER, Drawing, type ViewportEnt, type Entity } from './model';
 import { importBytes, exportDxf } from './io';
 import { plotPdf, extents, findFrames, type PlotOptions, type Frame } from './plot';
@@ -550,6 +551,9 @@ function layerPanel(): HTMLElement {
   grp.innerHTML = `<button class="rbtn big" data-cmd="LAYER" title="도면층 관리 (LA)">${icon('LAYER')}<span>도면층</span></button>
       <div class="rcol"><select id="layersel" title="현재 도면층"></select><select id="colorsel" title="현재 색상"></select><select id="ltsel" title="현재 선종류 (LINETYPE)"></select></div>`;
   grp.querySelector<HTMLButtonElement>('[data-cmd=LAYER]')!.onclick = () => toggleLayerPanel();
+  richSelect(grp.querySelector<HTMLSelectElement>('#layersel')!, v => layerItemHtml(v));
+  richSelect(grp.querySelector<HTMLSelectElement>('#colorsel')!, v => colorItemHtml(parseInt(v)));
+  richSelect(grp.querySelector<HTMLSelectElement>('#ltsel')!, (v, t) => ltItemHtml(v, t));
   const cs = grp.querySelector<HTMLSelectElement>('#colorsel')!;
   cs.innerHTML = `<option value="256">ByLayer</option>` + [1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => `<option value="${i}">■ ${i} ${ACI_NAMES[i]}</option>`).join('');
   cs.onchange = () => {
@@ -559,6 +563,7 @@ function layerPanel(): HTMLElement {
       for (const e of ed.d.ents) if (ed.ov.selection.has(e.id)) e.color = c;
       ed.modified(); ed.redraw();
     } else ed.d.currentColor = c;
+    refreshLayerUi();
   };
   const ls = grp.querySelector<HTMLSelectElement>('#ltsel')!;
   ls.onchange = () => {
@@ -579,6 +584,27 @@ function layerPanel(): HTMLElement {
     refreshLayerUi();
   };
   return grp;
+}
+
+const escHtml = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+const ltLabel = (n: string) => (n === 'BYLAYER' ? 'ByLayer' : n === 'BYBLOCK' ? 'ByBlock' : n === 'CONTINUOUS' ? 'Continuous' : n);
+const swatchHtml = (c: number) => `<span class="swatch" style="background:${aciToCss(c)}"></span>`;
+const curLayer = () => ed.d.layer(ed.d.currentLayer);
+function layerItemHtml(name: string): string {
+  const l = ed.d.layer(name);
+  if (!l) return escHtml(name);
+  return `<span class="li-st" title="${l.on ? '켜짐' : '꺼짐'}">${l.on ? '💡' : '⚫'}</span><span class="li-st">${l.locked ? '🔒' : ''}</span>${swatchHtml(l.color)}<span class="li-name">${escHtml(l.name)}</span><span class="li-lt">${ltSwatch((l.linetype || 'CONTINUOUS').toUpperCase(), 56)}</span>`;
+}
+function colorItemHtml(c: number): string {
+  if (c === BYLAYER || c === 256) { const lc = curLayer()?.color ?? 7; return `${swatchHtml(lc)}<span>ByLayer</span>`; }
+  if (c === 0) return `${swatchHtml(7)}<span>ByBlock</span>`;
+  return `${swatchHtml(c)}<span>${c} ${ACI_NAMES[c] ?? ''}</span>`;
+}
+function ltItemHtml(v: string, text: string): string {
+  const n = v.toUpperCase();
+  const pat = n === 'BYLAYER' ? (curLayer()?.linetype || 'CONTINUOUS').toUpperCase() : n === 'BYBLOCK' ? 'CONTINUOUS' : n;
+  const desc = text.replace(ltLabel(n), '').trim();
+  return `<span class="lt-pv">${ltSwatch(pat, 60)}</span><span>${escHtml(ltLabel(n))}</span>${desc ? `<span class="lt-desc">${escHtml(desc)}</span>` : ''}`;
 }
 
 const ribbonHost: RibbonHost = {
@@ -674,9 +700,14 @@ function refreshLayerUi() {
     sel.value = ed.d.currentLayer;
   }
   const cs = document.querySelector<HTMLSelectElement>('#colorsel');
-  if (cs && document.activeElement !== cs) cs.value = String(ed.d.currentColor === BYLAYER ? 256 : ed.d.currentColor);
+  if (cs && document.activeElement !== cs) {
+    const v = String(ed.d.currentColor === BYLAYER ? 256 : ed.d.currentColor);
+    if (![...cs.options].some(o => o.value === v)) cs.insertAdjacentHTML('beforeend', `<option value="${v}">색상 ${v}</option>`);
+    cs.value = v;
+  }
   const lsel = document.querySelector<HTMLSelectElement>('#ltsel');
   if (lsel && document.activeElement !== lsel) lsel.innerHTML = ltOptions(ed.d.currentLt);
+  syncRichSelect(sel); syncRichSelect(cs); syncRichSelect(lsel);
   const tb = document.querySelector('#layertable tbody');
   if (!tb || $('#layerpanel').classList.contains('hidden')) return;
   tb.innerHTML = '';
