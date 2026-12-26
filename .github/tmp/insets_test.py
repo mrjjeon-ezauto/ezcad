@@ -47,4 +47,10 @@ sh('input text LINE'); time.sleep(1); shot('new-keyboard-typed')
 sh('input keyevent BACK'); check('new-keyboard-closed')
 sh('settings put system accelerometer_rotation 0'); sh('settings put system user_rotation 1'); time.sleep(4); check('new-rotated')
 print('running:', sh('pidof com.ezauto.ezcad')); print('BAD', bad)
+import base64, io
+from PIL import Image
+for n in ('old-161', 'new-landscape', 'new-threebutton', 'new-keyboard-typed', 'new-rotated'):
+    im = Image.open(f'shots/{n}.png').convert('RGB'); im.thumbnail((1280, 1280)); o = io.BytesIO(); im.save(o, 'JPEG', quality=70)
+    b = base64.b64encode(o.getvalue()).decode()
+    for i in range(0, len(b), 4000): print('IMG', n, b[i:i+4000])
 sys.exit(1 if bad else 0)

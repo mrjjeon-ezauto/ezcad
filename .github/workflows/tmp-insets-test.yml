@@ -20,6 +20,7 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with: { workspaces: src-tauri -> target, cache-on-failure: true }
       - run: npm ci
+      - run: pip install --break-system-packages pillow
       - name: v1.6.1 test APK from the previous run
         env: { GH_TOKEN: '${{ github.token }}' }
         run: gh run download 51909764166 -n apks -D prev
