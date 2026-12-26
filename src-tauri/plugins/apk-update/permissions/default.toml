@@ -1,0 +1,3 @@
+[default]
+description = "Download and install EZCAD updates"
+permissions = ["allow-can-install", "allow-allow-install", "allow-install"]

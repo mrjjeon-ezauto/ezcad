@@ -1,7 +1,14 @@
 // Platform layer: Tauri desktop (Windows/macOS) or plain browser fallback.
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-/** Android / iOS app (Tauri mobile): no auto-update, no ODA converter, touch input. */
+/** Android / iOS app (Tauri mobile): no ODA converter, touch input, updates through the Android installer. */
 export const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad/i.test(navigator.userAgent);
+
+/** Is version a (X.Y.Z) newer than b? */
+export function isNewerVersion(a: string, b: string): boolean {
+  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
+}
 
 export interface OpenedFile { name: string; path: string | null; bytes: Uint8Array }
 
@@ -101,9 +108,42 @@ export async function openUrl(url: string) {
   } else window.open(url, '_blank');
 }
 
-/** Check GitHub releases for a newer version; returns a description or null. */
-export async function checkForUpdate(): Promise<{ version: string; notes: string; install: (onProgress: (pct: number) => void) => Promise<void> } | null> {
-  if (!isTauri || isMobile) return null;
+export interface AppUpdate {
+  version: string;
+  notes: string;
+  install: (onProgress: (pct: number) => void) => Promise<void>;
+  /** Android only: may EZCAD open the installer, and the settings page where the user allows it. */
+  canInstall?: () => Promise<boolean>;
+  allowInstall?: () => Promise<boolean>;
+}
+
+const UPDATE_URL: string = import.meta.env?.VITE_UPDATE_URL ?? 'https://raw.githubusercontent.com/mrjjeon-ezauto/ezcad-releases/main/latest.json';
+
+/** Android: read the same latest.json as the desktop updater and use its `android` entry. */
+async function checkAndroidUpdate(current: string): Promise<AppUpdate | null> {
+  const res = await fetch(UPDATE_URL, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const latest = await res.json() as { version: string; notes?: string; android?: { url: string; sha256: string; size: number } };
+  const apk = latest.android;
+  if (!apk || !isNewerVersion(latest.version, current)) return null;
+  const { invoke, Channel } = await import('@tauri-apps/api/core');
+  return {
+    version: latest.version,
+    notes: latest.notes ?? '',
+    canInstall: async () => (await invoke<{ allowed: boolean }>('plugin:apk-update|can_install')).allowed,
+    allowInstall: async () => (await invoke<{ allowed: boolean }>('plugin:apk-update|allow_install')).allowed,
+    install: async onProgress => {
+      const ch = new Channel<{ pct: number }>();
+      ch.onmessage = m => onProgress(m.pct);
+      await invoke('plugin:apk-update|install', { url: apk.url, sha256: apk.sha256, size: apk.size, onProgress: ch });
+    },
+  };
+}
+
+/** Check the published releases for a newer version; returns a description or null. */
+export async function checkForUpdate(current: string): Promise<AppUpdate | null> {
+  if (!isTauri) return null;
+  if (isMobile) return checkAndroidUpdate(current);
   const { check } = await import('@tauri-apps/plugin-updater');
   const upd = await check();
   if (!upd) return null;

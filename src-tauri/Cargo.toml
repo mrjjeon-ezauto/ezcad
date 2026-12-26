@@ -18,7 +18,11 @@ tauri-plugin-fs = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-# auto-update and relaunch are desktop only (Android updates come as a new APK)
+# Android: the app downloads the new APK itself and opens the system installer
+[target.'cfg(target_os = "android")'.dependencies]
+tauri-plugin-apk-update = { path = "plugins/apk-update" }
+
+# auto-update and relaunch are desktop only
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
