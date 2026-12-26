@@ -1,0 +1,13 @@
+[package]
+name = "tauri-plugin-apk-update"
+version = "0.1.0"
+description = "EZCAD: download a new APK and hand it to the Android installer"
+edition = "2021"
+links = "tauri-plugin-apk-update"
+publish = false
+
+[dependencies]
+tauri = { version = "2", default-features = false }
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

@@ -1216,25 +1216,37 @@ new MutationObserver(recs => {
 window.addEventListener('beforeunload', ev => { stashDoc(); if (docs.some(x => x.dirty) && !isTauri) { ev.preventDefault(); } });
 
 // ---------------- update check ----------------
+let lastUpdateCheck = 0;
 async function autoUpdate() {
+  lastUpdateCheck = Date.now();
   try {
-    const u = await checkForUpdate();
+    const u = await checkForUpdate(VERSION);
     if (!u) return;
     ed.log(`새 버전 v${u.version} 이 있습니다.`);
-    const r = await dialog('업데이트', `새 버전 EZCAD v${u.version} 이 나왔습니다. (현재 v${VERSION})\n${u.notes}\n\n지금 설치하고 다시 시작할까요?`, ['지금 업데이트', '나중에']);
+    const r = await dialog('업데이트', `새 버전 EZCAD v${u.version} 이 나왔습니다. (현재 v${VERSION})\n${u.notes}\n\n${isMobile ? "내려받은 뒤 안드로이드 설치 화면이 나오면 '업데이트'를 눌러 주세요. 지금 업데이트할까요?" : '지금 설치하고 다시 시작할까요?'}`, ['지금 업데이트', '나중에']);
     if (r.btn !== 0) return;
     stashDoc();
     for (const doc of [...docs]) if (doc.dirty) { activate(doc); if (!(await save(false))) return; }
+    if (u.canInstall && u.allowInstall && !(await u.canInstall())) {
+      const a = await dialog('설치 허용', "처음 한 번만 필요한 설정입니다.\n다음 화면에서 EZCAD 의 '이 출처 허용'(앱 설치 허용)을 켠 뒤 뒤로 가기를 눌러 주세요.\n\nEZCAD 가 닫히면 다시 열어 '지금 업데이트'를 누르면 됩니다.", ['설정 열기', '취소']);
+      if (a.btn !== 0) return;
+      if (!(await u.allowInstall())) { ed.log('앱 설치가 허용되지 않아 업데이트하지 않았습니다.'); return; }
+    }
     ed.log('업데이트 다운로드 중...');
     try {
       await u.install(p => {
         $('#verstatus').textContent = p >= 100 ? '업데이트 설치 중...' : `업데이트 다운로드 ${p}%`;
-        if (p >= 100) ed.log('다운로드 완료. 설치 후 다시 시작합니다...');
+        if (p >= 100 && !isMobile) ed.log('다운로드 완료. 설치 후 다시 시작합니다...');
       });
+      if (isMobile) {
+        $('#verstatus').textContent = `EZCAD v${VERSION}`;
+        ed.log("안드로이드 설치 화면에서 '업데이트'를 누르세요. 취소하면 다음에 EZCAD 를 열 때 다시 묻습니다.");
+      }
     } catch (e) {
       const msg = String((e as Error)?.message ?? e);
       ed.log(`업데이트 설치 실패: ${msg}`);
       $('#verstatus').textContent = `업데이트 실패 (v${VERSION})`;
+      if (isMobile) { await dialog('업데이트 실패', `업데이트에 실패했습니다.\n오류: ${msg}\n\n인터넷 연결을 확인하고 EZCAD 를 다시 열어 주세요.`, ['닫기']); return; }
       const mac = /Mac/i.test(navigator.platform || navigator.userAgent);
       const file = mac ? `EZCAD_${u.version}_universal.dmg` : `EZCAD_${u.version}_x64-setup.exe`;
       const r2 = await dialog('업데이트 실패', `자동 설치에 실패했습니다.\n오류: ${msg}\n\n설치파일을 직접 받아 설치할 수 있습니다.`, ['설치파일 받기', '닫기']);
@@ -1282,6 +1294,10 @@ ed.log(`EZCAD v${VERSION} 시작. 명령을 입력하거나 위 아이콘을 누
 canvas.focus();
 if (isTauri) {
   setTimeout(autoUpdate, 1500);
+  // a tablet app is rarely closed: also check when coming back to it after a while
+  if (isMobile) document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && Date.now() - lastUpdateCheck > 6 * 3600e3 && !document.querySelector('.dlg-back')) void autoUpdate();
+  });
   openPendingFiles();
 }
 
