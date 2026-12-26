@@ -87,6 +87,13 @@ export async function setWindowTitle(t: string) {
   } catch { /* ignore */ }
 }
 
+/** End the program after the unsaved-drawing questions were answered. */
+export async function quitApp() {
+  if (!isTauri) { window.close(); return; }
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('quit_app');
+}
+
 export async function openUrl(url: string) {
   if (isTauri && !isMobile) {
     const { invoke } = await import('@tauri-apps/api/core');

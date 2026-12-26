@@ -106,7 +106,7 @@ export const TABS: Tab[] = [
 ];
 
 /** Items of the application menu (EZCAD ▾). */
-export const APP_MENU = ['NEW', 'OPEN', 'QSAVE', 'SAVEAS', '-', 'PLOT', 'PREVIEW', 'PUBLISH', 'PDFIMPORT', '-', 'CLOSE', 'CLOSEALL', '-', 'ALIASEDIT', 'OPTIONS', 'ABOUT'];
+export const APP_MENU = ['NEW', 'OPEN', 'QSAVE', 'SAVEAS', '-', 'PLOT', 'PREVIEW', 'PUBLISH', 'PDFIMPORT', '-', 'CLOSE', 'CLOSEALL', '-', 'ALIASEDIT', 'OPTIONS', 'ABOUT', '-', 'QUIT'];
 /** Quick access toolbar. */
 export const QUICK = ['NEW', 'OPEN', 'QSAVE', 'UNDO', 'REDO', 'PLOT'];
 

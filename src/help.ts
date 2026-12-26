@@ -115,6 +115,7 @@ export const DESC: Record<string, string> = {
   SAVEAS: '다른 이름이나 형식(DWG/DXF)으로 저장합니다 (Ctrl+Shift+S).',
   CLOSE: '현재 도면 탭을 닫습니다 (Ctrl+W).',
   CLOSEALL: '열린 도면을 모두 닫습니다.',
+  QUIT: 'EZCAD를 종료합니다 (Ctrl+Q). 저장하지 않은 도면이 있으면 도면마다 저장 여부를 묻습니다. 창 닫기 버튼도 같습니다.',
   NEXTDOC: '다음 도면 탭으로 (Ctrl+Tab).',
   PREVDOC: '이전 도면 탭으로 (Ctrl+Shift+Tab).',
   PLOT: '출력 창을 엽니다 (Ctrl+P). 프린터·PDF, 용지, 영역(범위·창·도곽), 축척, 미리보기를 정합니다.',
