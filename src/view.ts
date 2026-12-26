@@ -79,11 +79,19 @@ export class View {
   get w() { return this.canvas.clientWidth; }
   get h() { return this.canvas.clientHeight; }
 
+  /**
+   * Match the canvas pixels to its size on screen. The pixels are always set again, even at the same size:
+   * that gives the screen a fresh surface (the Mac web view can otherwise keep showing stale pixels after a
+   * dialog or a layout change). The cached picture is only thrown away when the size really changed,
+   * so this is cheap to call often.
+   */
   resize() {
-    this.dpr = window.devicePixelRatio || 1;
-    this.canvas.width = Math.round(this.w * this.dpr);
-    this.canvas.height = Math.round(this.h * this.dpr);
-    this.sceneKey = '';
+    const dpr = window.devicePixelRatio || 1;
+    const W = Math.round(this.w * dpr), H = Math.round(this.h * dpr);
+    if (W !== this.canvas.width || H !== this.canvas.height || dpr !== this.dpr) this.sceneKey = '';
+    this.dpr = dpr;
+    this.canvas.width = W;
+    this.canvas.height = H;
   }
 
   /** Forget the cached picture (next render draws everything again). */
