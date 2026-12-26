@@ -118,6 +118,20 @@ body.cmd-collapsed #history { display: none; }
 .ribtab { background: none; border: 1px solid transparent; border-bottom: 0; color: #aab6c3; font: inherit; padding: 5px 14px 6px; cursor: pointer; border-radius: 4px 4px 0 0; }
 .ribtab:hover { color: #fff; background: #333b45; }
 .ribtab.on { background: #262c34; color: #fff; border-color: #3a434e; font-weight: 600; box-shadow: inset 0 2px 0 #e8b33a; }
+.ribtab, .appmenu-btn { white-space: nowrap; flex: none; }
+/* narrow window (tablet held upright, split screen): keep the menu row on one line */
+@media (max-width: 1000px) {
+  #app { grid-template-columns: minmax(0, 1fr); }
+  #topbar { gap: 4px; }
+  #qat { flex: none; padding: 0 2px; }
+  #topbar .ver { display: none; } /* also in the status bar */
+  #ribtabs { flex: 0 1 auto; min-width: 0; margin-left: 0; overflow-x: auto; scrollbar-width: none; }
+  .ribtab { padding: 5px 9px 6px; }
+  #doctitle { flex: 0 1000 auto; min-width: 0; } /* gives way first: the drawing tab shows the name too */
+  #ribtoggle { flex: none; margin-left: 4px; }
+  #statusbar { gap: 8px; }
+  #statusbar > * { white-space: nowrap; flex: none; }
+}
 #ribbon { align-items: stretch; padding: 3px 4px 0; }
 .rgroup { position: relative; padding: 0 5px; }
 .rbody { display: flex; align-items: flex-start; gap: 2px; flex: 1; }

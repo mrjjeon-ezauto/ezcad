@@ -1,4 +1,5 @@
-//! In-app update for the Android version. The commands live in Kotlin (android/), the UI calls them
+//! Native part of the Android version: in-app update, and keeping the page clear of the system bars (ScreenInsets.kt).
+//! The commands live in Kotlin (android/), the UI calls them
 //! directly as `plugin:apk-update|can_install`, `|allow_install` and `|install`.
 use tauri::{
     plugin::{Builder, TauriPlugin},

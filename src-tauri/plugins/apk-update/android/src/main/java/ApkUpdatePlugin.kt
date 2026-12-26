@@ -5,7 +5,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.webkit.WebView
 import androidx.activity.result.ActivityResult
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
@@ -31,6 +33,18 @@ class InstallArgs {
 /** Downloads a new EZCAD APK and opens the Android installer on it (which asks the user, and only accepts an APK signed with the same key). */
 @TauriPlugin
 class ApkUpdatePlugin(private val activity: Activity) : Plugin(activity) {
+  override fun load(webView: WebView) {
+    super.load(webView)
+    activity.runOnUiThread { keepClearOfSystemBars(activity) }
+  }
+
+  // Android rebuilds the screen on some setting changes (display size, navigation mode, DeX):
+  // the new one needs it too, and load() is not called again for it
+  override fun onResume(activity: AppCompatActivity) {
+    super.onResume(activity)
+    keepClearOfSystemBars(activity)
+  }
+
   private fun allowed() =
     Build.VERSION.SDK_INT < Build.VERSION_CODES.O || activity.packageManager.canRequestPackageInstalls()
 
