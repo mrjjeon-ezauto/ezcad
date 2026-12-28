@@ -808,6 +808,7 @@ setFindHelp(showHelp);
 setHelpRunner(name => { const def = findCommand(name); if (def) startCommand(def); });
 
 cmdInput.addEventListener('keydown', ev => {
+  if (/^F\d+$/.test(ev.key)) return; // function keys (help, snap, ortho …) work here too
   if (ev.key === 'Enter') { ev.preventDefault(); submitCmdLine(); }
   else if (ev.key === ' ' && !ed.wantsText && !(ed.busy && /^(도면층 이름|블록 이름|새 도면층)/.test($('#prompt').textContent || ''))) { ev.preventDefault(); submitCmdLine(); }
   else if (ev.key === 'Escape') { cmdInput.value = ''; ed.escape(); }

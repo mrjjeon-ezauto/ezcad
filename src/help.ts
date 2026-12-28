@@ -14,6 +14,17 @@ const c = (s: string) => `<a class="hcmd" data-cmd="${s}">${s}</a>`;
 
 const TOPICS: Topic[] = [
   {
+    id: 'new', title: '새로운 기능 (v1.7.0)', html: `
+    <ul><li><b>그리는 방법을 그림으로 선택</b>: 원 · 호 · 타원 · 다각형 · 지시선 아이콘의 ▾ 를 누릅니다. <a class="htopic" data-id="draw">자세히</a></li>
+    <li><b>해치 무늬 24가지</b>를 그림으로 보고 고릅니다 (${c('HATCH')}).</li>
+    <li><b>회전 · 축척</b>: 입력한 각도와 비율이 그대로 적용됩니다. 복사(C)와 참조(R)도 됩니다 (${c('ROTATE')} ${c('SCALE')}).</li>
+    <li><b>신축</b>: 결과가 바로 화면에 나타나고 되돌리기도 됩니다 (${c('STRETCH')}).</li>
+    <li><b>모깎기 · 모따기</b>: 폴리선에도 쓸 수 있습니다 (${c('FILLET')} ${c('CHAMFER')}).</li>
+    <li><b>간격띄우기</b>: 안내와 미리보기가 나옵니다 (${c('OFFSET')}).</li>
+    <li><b>여러 줄 문자</b> 입력창 (${c('MTEXT')}). 별칭 <code>T</code> 는 이제 여러 줄 문자이고, 한 줄 문자는 <code>DT</code> 입니다.</li>
+    <li><b>지시선</b>: 문자 크기가 치수 축척을 따르고, 문자를 선 위에 놓을 수 있습니다 (${c('LEADER')}).</li>
+    <li><b>저장 확인 창</b>: ${k('Enter')} = 저장, ${k('Esc')} = 취소로 바로 답할 수 있습니다.</li></ul>` },
+  {
     id: 'start', title: '시작하기', html: `
     <p>EZCAD 는 AutoCAD 와 같은 방식으로 쓰는 2D CAD 입니다. 명령은 세 가지 방법으로 실행합니다.</p>
     <ol><li>위쪽 <b>리본</b>의 아이콘을 누릅니다 (홈 · 삽입 · 주석 · 전기 · 기계 …).</li>
@@ -40,7 +51,7 @@ const TOPICS: Topic[] = [
     <tr><td>오른쪽 → 왼쪽 끌기</td><td>크로싱 선택 (창에 걸친 것도 모두)</td></tr>
     <tr><td>${k('Shift')} + 클릭</td><td>선택에서 빼기</td></tr>
     <tr><td>오른쪽 클릭</td><td>Enter (명령 중) / 바로가기 메뉴. 동작은 ${c('ALIASEDIT')} 에서 정합니다.</td></tr>
-    <tr><td>문자 더블클릭</td><td>그 자리에서 문자 고치기</td></tr>
+    <tr><td>문자·지시선 더블클릭</td><td>내용 고치기 (여러 줄 문자와 지시선은 입력창이 열립니다)</td></tr>
     <tr><td>선택 후 파란 그립 클릭</td><td>점 끌어 늘이기·이동</td></tr></table>` },
   {
     id: 'input', title: '좌표와 값 입력', html: `
@@ -61,6 +72,35 @@ const TOPICS: Topic[] = [
     <tr><td>${k('F10')}</td><td>극좌표 추적 (정해진 각도로 끌림)</td></tr>
     <tr><td>${k('F11')}</td><td>객체 스냅 추적</td></tr></table>
     <p>스냅 종류와 간격은 ${c('DSETTINGS')} 에서, 상태 표시줄 버튼을 오른쪽 클릭해서도 바꿀 수 있습니다.</p>` },
+  {
+    id: 'draw', title: '그리기 방법', html: `
+    <p>아이콘 그림을 누르면 기본 방법으로 시작하고, <b>▾</b> 를 누르면 다른 방법을 그림으로 고릅니다.</p>
+    <table class="htab">
+    <tr><td>${c('CIRCLE')} 원</td><td>중심점+반지름, 중심점+지름, 2점(지름의 양 끝), 3점, 접선 두 개+반지름, 접선 세 개</td></tr>
+    <tr><td>${c('ARC')} 호</td><td>3점, 중심점+반지름+각도, 시작점·중심점·끝점을 조합한 방법</td></tr>
+    <tr><td>${c('ELLIPSE')} 타원</td><td>중심점+두 축의 반길이, 축의 양 끝점, 타원형 호</td></tr>
+    <tr><td>${c('POLYGON')} 다각형</td><td>원에 내접(꼭짓점까지), 원에 외접(변까지), 한 변의 두 점</td></tr></table>
+    <h4>다각형 예: 맞변 거리 30 인 육각형</h4>
+    <ol><li>다각형 ▾ › <b>원에 외접 (변까지)</b> 를 누릅니다.</li><li><code>6</code> ${k('Enter')} 로 변의 수를 넣고 중심을 클릭합니다.</li><li>중심에서 변까지의 거리 <code>15</code> ${k('Enter')}.</li></ol>
+    <h4>해치</h4>
+    <ol><li>${c('HATCH')} 창에서 무늬를 고르고 축척(클수록 넓은 간격)과 각도를 정합니다.</li><li><b>영역 선택</b>을 누르고 닫힌 영역의 안쪽을 클릭한 뒤 ${k('Enter')}. 영역 안의 구멍은 비워 둡니다.</li></ol>` },
+  {
+    id: 'edit', title: '편집 방법', html: `
+    <table class="htab">
+    <tr><td>${c('STRETCH')} 신축</td><td>늘일 끝부분만 <b>오른쪽 → 왼쪽</b> 창으로 감싸고 ${k('Enter')}, 기준점과 옮길 점을 찍습니다. 거리를 숫자로 넣어도 됩니다.</td></tr>
+    <tr><td>${c('ROTATE')} 회전</td><td>객체 선택 ${k('Enter')}, 기준점 클릭, 각도 입력. <code>90</code> 은 반시계 방향, <code>-90</code> 은 시계 방향. <code>C</code> = 원본을 남기고 회전, <code>R</code> = 참조 각도.</td></tr>
+    <tr><td>${c('SCALE')} 축척</td><td>객체 선택 ${k('Enter')}, 기준점 클릭, 비율 입력. <code>2</code> 두 배, <code>0.5</code> 절반, <code>1/50</code> 도 됩니다. <code>C</code> = 복사, <code>R</code> = 참조 길이에 맞추기.</td></tr>
+    <tr><td>${c('OFFSET')} 간격띄우기</td><td>선을 일정한 간격으로 나란히 복사합니다 (벽 두께, 배관 폭, 테두리). 간격 입력, 선 클릭, 복사할 쪽 클릭. <code>T</code> = 지나갈 점으로 정하기.</td></tr>
+    <tr><td>${c('FILLET')} 모깎기</td><td>반지름을 넣고 두 선을 클릭하면 둥글게 이어집니다. 반지름 <code>0</code> 은 떨어진 두 선을 뾰족한 모서리로 잇습니다. 폴리선은 <code>P</code> 로 모든 모서리를 한 번에.</td></tr>
+    <tr><td>${c('CHAMFER')} 모따기</td><td><code>D</code> 로 거리를 정하고 두 변을 클릭합니다. 폴리선은 <code>P</code>.</td></tr></table>
+    <p>잘못되면 ${k('Ctrl+Z')} 로 되돌립니다.</p>` },
+  {
+    id: 'note', title: '문자와 지시선', html: `
+    <ul><li><b>한 줄 문자</b> ${c('TEXT')} (<code>DT</code>): 위치, 높이, 각도를 정하고 입력합니다.</li>
+    <li><b>여러 줄 문자</b> ${c('MTEXT')} (<code>T</code>, <code>MT</code>): 두 구석점으로 칸을 정하면 입력창이 열립니다. ${k('Enter')} 는 줄 바꿈, ${k('Ctrl+Enter')} 는 확인. 칸의 폭에 맞춰 줄이 바뀝니다.</li>
+    <li><b>지시선</b> ${c('LEADER')}: 화살표 끝과 꺾을 점을 찍고 ${k('Enter')}, 문자를 입력합니다. ▾ 에서 문자를 <b>선 위</b> 또는 <b>선 끝 옆</b>에 놓을지 고릅니다.</li></ul>
+    <p>지시선 문자 높이는 <b>치수 스타일의 문자 높이 × 치수 전체 축척</b>입니다. ${c('DIMSCALE')} 을 바꾸면 함께 바뀝니다 (예: 1:50 도면이면 50). 높이를 따로 정하려면 <code>H</code>.</p>
+    <p>저장한 도면을 다시 열면 지시선은 일반 객체가 되어, 그 뒤에 치수 축척을 바꿔도 따라 바뀌지 않습니다.</p>` },
   {
     id: 'find', title: '찾기 및 바꾸기', html: `
     <p>${c('FIND')} (별칭 <code>FND</code>, 리본 홈 › 주석 ▾ / 주석 › 문자) 는 도면 안의 글자를 찾아 바꿉니다.</p>
@@ -162,6 +202,7 @@ export function showHelp(at?: string) {
   const run = (name: string) => { close(); runner?.(name); };
   const wire = () => {
     art.querySelectorAll<HTMLElement>('.hcmd').forEach(a => (a.onclick = () => show('cmd:' + a.dataset.cmd)));
+    art.querySelectorAll<HTMLElement>('.htopic').forEach(a => (a.onclick = () => show(a.dataset.id!)));
     art.querySelectorAll<HTMLElement>('[data-run]').forEach(b => (b.onclick = () => run(b.dataset.run!)));
     art.scrollTop = 0;
   };
