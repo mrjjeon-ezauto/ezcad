@@ -4,29 +4,29 @@
 // layer tools (LAYOFF, LAYISO, LAYON, LAYLCK, LAYULK, LAYCUR, LAYMCUR, LAYMCH) and inquiry (AREA, LIST, DIVIDE, MEASURE, PAN).
 import type { Editor } from './editor';
 import {
-  BYLAYER, cloneEnt, type Entity, type Pt, type LineEnt, type ArcEnt, type PolyEnt, type DimEnt, type TextEnt, type EllipseEnt, type Drawing,
+  BYLAYER, cloneEnt, type Entity, type Pt, type LineEnt, type ArcEnt, type PolyEnt, type DimEnt, type InsertEnt, type Block, type Drawing,
 } from './model';
 import {
   dist, angleOf, polar, sub, add, mul, dot, len, normAng, TAU, matTranslate, matRotate, transformEnt, entIntersections, lineLine,
-  arcSweep, arcEnds, polySegs, bulgeArc, arcPoints, ellipsePoints, fmtNum, mid, pointInPoly, entPaths, entInBox, entBox, boxValid,
+  arcSweep, arcEnds, polySegs, bulgeArc, arcPoints, ellipsePoints, fmtNum, mid, pointInPoly, entPaths, entBox, boxValid,
 } from './geom';
 import { registerCommand, type CmdDef } from './commands';
 import { fieldsDialog, modal } from './dialogs';
 import { findBoundary } from './commands3';
+import { HATCH_PATTERNS, hatchPattern, hatchLines, hatchSwatch } from './hatchpat';
 
 type Cmd = (ed: Editor) => Promise<void>;
 const base = (ed: Editor) => ({ layer: ed.d.currentLayer, color: ed.d.currentColor, ...(ed.d.currentLt !== 'BYLAYER' ? { lt: ed.d.currentLt } : {}) });
-const tstyle = (ed: Editor) => (/^standard$/i.test(ed.d.currentTextStyle) ? {} : { style: ed.d.currentTextStyle });
 const G = (e: Record<string, unknown>) => ({ id: -1, layer: '0', color: 7, ...e }) as unknown as Entity;
 const isPt = (p: Pt | string | null): p is Pt => !!p && typeof p !== 'string';
 
 /** Put entities into a new anonymous block (*E…) and insert it, so they act as one object (like AutoCAD dims/hatches). */
-function addGroup(d: Drawing, ents: Entity[], layer: string, color: number): void {
+export function addGroup(d: Drawing, ents: Entity[], layer: string, color: number, extra: Partial<Block> = {}): InsertEnt {
   let n = 1;
   while (d.blocks.has(`*E${n}`)) n++;
   const name = `*E${n}`;
-  d.blocks.set(name, { name, base: { x: 0, y: 0 }, ents: ents.map(e => ({ ...e, id: d.newId(), layer: '0', color: e.color === BYLAYER ? 0 : e.color })) });
-  d.add({ type: 'insert', layer, color, name, p: { x: 0, y: 0 }, sx: 1, sy: 1, rot: 0 });
+  d.setBlock({ ...extra, name, base: { x: 0, y: 0 }, ents: ents.map(e => ({ ...e, id: d.newId(), layer: '0', color: e.color === BYLAYER ? 0 : e.color })) });
+  return d.add<InsertEnt>({ type: 'insert', layer, color, name, p: { x: 0, y: 0 }, sx: 1, sy: 1, rot: 0 });
 }
 
 /** Polyline points (arcs sampled) of an entity, for area / divide / hatch. */
@@ -64,27 +64,6 @@ function along(pts: Pt[], closed: boolean, s: number): { p: Pt; a: number } {
 }
 
 // ======================= draw =======================
-const ELLIPSE: Cmd = async ed => {
-  const c = await ed.getPoint('타원의 중심 지정');
-  if (!isPt(c)) return;
-  const a = await ed.getPoint('축의 끝점 지정', c);
-  if (!isPt(a)) return;
-  const major = sub(a, c);
-  const mk = (p: Pt): EllipseEnt => {
-    const r = Math.max(1e-9, dist(c, p)); // AutoCAD: distance from the center
-    return { id: -1, type: 'ellipse', ...base(ed), c, major, ratio: Math.min(1, r / len(major)), t1: 0, t2: TAU };
-  };
-  const b = await ed.getPoint('다른 축의 거리 지정', c, p => [mk(p)]);
-  if (b === null) return;
-  let e: EllipseEnt;
-  if (typeof b === 'string') { const r = parseFloat(b); if (!(r > 0)) return; e = { ...mk(c), ratio: Math.min(1, r / len(major)) }; }
-  else e = mk(b);
-  if (e.ratio > 1) e.ratio = 1;
-  ed.d.checkpoint();
-  ed.d.add<EllipseEnt>({ ...e });
-  ed.modified();
-};
-
 /** Catmull-Rom curve through the fit points, sampled into a polyline. */
 function splinePts(pts: Pt[], closed: boolean): Pt[] {
   if (pts.length < 3) return pts;
@@ -176,82 +155,58 @@ const REVCLOUD: Cmd = async ed => {
   ed.modified();
 };
 
-function textDialog(title: string, value = ''): Promise<string | null> {
+// ---------------- hatch ----------------
+let hatchPat = 'ANSI31', hatchScale = 1, hatchAng = 0;
+/** Pattern picker with pictures. Resolves true when a pattern was chosen (kept in hatchPat / hatchScale / hatchAng). */
+function hatchDialog(): Promise<boolean> {
   return new Promise(resolve => {
     let done = false;
-    const fin = (v: string | null) => { if (!done) { done = true; resolve(v); } };
-    const { box, close } = modal(`<h3>${title}</h3><textarea rows="6" style="width:100%;background:#1f252c;color:#d6dde5;border:1px solid #4a5868;font:14px inherit;padding:6px"></textarea>
-      <div class="row"><button class="primary" data-a="ok">확인</button><button data-a="cancel">취소</button></div>`, 460, () => fin(null));
-    const ta = box.querySelector('textarea')!;
-    ta.value = value;
-    setTimeout(() => ta.focus(), 0);
-    box.querySelector<HTMLButtonElement>('[data-a=ok]')!.onclick = () => { fin(ta.value); close(); };
+    const fin = (v: boolean) => { if (!done) { done = true; resolve(v); } };
+    let sel = hatchPattern(hatchPat) ?? HATCH_PATTERNS[1];
+    const { box, close } = modal(`
+      <h3>해치 (HATCH)</h3>
+      <div class="hatchgrid">${HATCH_PATTERNS.map(p => `<button type="button" data-p="${p.name}" title="${p.name}">${hatchSwatch(p)}<b>${p.name}</b><span>${p.ko}</span></button>`).join('')}</div>
+      <div class="hatchopts">
+        <label>축척 (클수록 간격이 넓음)<input name="scale" type="number" step="any" min="0.0001" value="${hatchScale}"/></label>
+        <label>각도 (도)<input name="ang" type="number" step="any" value="${hatchAng}"/></label>
+        <div class="hatchpv"></div>
+      </div>
+      <p class="hint">무늬를 고르고 [영역 선택]을 누른 뒤, 도면에서 닫힌 영역의 안쪽을 클릭하고 Enter 로 끝냅니다. 무늬를 더블클릭해도 됩니다.</p>
+      <div class="row"><button class="primary" data-a="ok">영역 선택</button><button data-a="cancel">취소</button></div>`, 660, () => fin(false));
+    const q = (n: string) => box.querySelector<HTMLInputElement>(`[name=${n}]`)!;
+    const read = () => ({ scale: parseFloat(q('scale').value), ang: parseFloat(q('ang').value) || 0 });
+    const show = () => {
+      box.querySelectorAll<HTMLElement>('[data-p]').forEach(b => b.classList.toggle('on', b.dataset.p === sel.name));
+      const v = read();
+      box.querySelector('.hatchpv')!.innerHTML = v.scale > 0 ? hatchSwatch(sel, 190, 64, v.scale, v.ang) : '';
+    };
+    const ok = () => {
+      const v = read();
+      if (!(v.scale > 0)) { q('scale').focus(); return; }
+      hatchPat = sel.name; hatchScale = v.scale; hatchAng = v.ang;
+      fin(true); close();
+    };
+    box.querySelectorAll<HTMLElement>('[data-p]').forEach(b => { b.onclick = () => { sel = hatchPattern(b.dataset.p!)!; show(); }; b.ondblclick = ok; });
+    box.querySelectorAll('input').forEach(i => { i.oninput = show; i.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); ok(); } }); });
+    box.querySelector<HTMLButtonElement>('[data-a=ok]')!.onclick = ok;
     box.querySelector<HTMLButtonElement>('[data-a=cancel]')!.onclick = () => close();
-    ta.addEventListener('keydown', ev => { ev.stopPropagation(); if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { fin(ta.value); close(); } });
+    show();
+    setTimeout(() => box.querySelector<HTMLElement>('[data-p].on')?.focus(), 0);
   });
 }
-
-const MTEXT: Cmd = async ed => {
-  const a = await ed.getPoint('여러 줄 문자의 첫 번째 구석 지정');
-  if (!isPt(a)) return;
-  const b = await ed.getPoint('반대 구석 지정', a, p => [G({ type: 'poly', pts: [a, { x: p.x, y: a.y }, p, { x: a.x, y: p.y }], bulges: [0, 0, 0, 0], closed: true })]);
-  if (!isPt(b)) return;
-  const h = await ed.getNumber('문자 높이', ed.d.textHeight);
-  if (h === null) return;
-  ed.d.textHeight = h;
-  const txt = await textDialog('여러 줄 문자 (Ctrl+Enter 확인)');
-  if (!txt?.trim()) return;
-  const width = Math.abs(b.x - a.x);
-  const lines: string[] = [];
-  // wrap long lines to the box width
-  for (const raw of txt.split(/\r?\n/)) {
-    let line = '';
-    for (const ch of raw) {
-      const w = [...(line + ch)].reduce((s, c) => s + (c.charCodeAt(0) > 0x2e80 ? 1 : 0.62), 0) * h;
-      if (width > h && w > width && line) { lines.push(line); line = ch; } else line += ch;
-    }
-    lines.push(line);
-  }
-  const top = Math.max(a.y, b.y), left = Math.min(a.x, b.x);
-  ed.d.checkpoint();
-  lines.forEach((t, i) => { if (t) ed.d.add<TextEnt>({ type: 'text', ...base(ed), ...tstyle(ed), p: { x: left, y: top - h - i * h * 1.667 }, h, rot: 0, text: t, align: 0 }); });
-  ed.modified();
-};
-
-// ---------------- hatch ----------------
-/** ANSI31-style line pattern clipped to the boundary loops (even-odd). */
-function hatchLines(loops: Pt[][], angle: number, spacing: number): [Pt, Pt][] {
-  const out: [Pt, Pt][] = [];
-  const ca = Math.cos(-angle), sa = Math.sin(-angle);
-  const rot = (p: Pt) => ({ x: p.x * ca - p.y * sa, y: p.x * sa + p.y * ca });
-  const unrot = (p: Pt) => ({ x: p.x * ca + p.y * sa, y: -p.x * sa + p.y * ca });
-  const R = loops.map(l => l.map(rot));
-  let y1 = Infinity, y2 = -Infinity;
-  for (const l of R) for (const p of l) { y1 = Math.min(y1, p.y); y2 = Math.max(y2, p.y); }
-  for (let y = Math.ceil(y1 / spacing) * spacing; y <= y2; y += spacing) {
-    const xs: number[] = [];
-    for (const l of R) for (let i = 0; i < l.length; i++) {
-      const a = l[i], b = l[(i + 1) % l.length];
-      if ((a.y <= y && b.y > y) || (b.y <= y && a.y > y)) xs.push(a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x));
-    }
-    xs.sort((p, q) => p - q);
-    for (let i = 0; i + 1 < xs.length; i += 2) out.push([unrot({ x: xs[i], y }), unrot({ x: xs[i + 1], y })]);
-  }
-  return out;
-}
-
-let hatchPat = 'ANSI31', hatchScale = 1, hatchAng = 0;
 const HATCH: Cmd = async ed => {
-  const v = await fieldsDialog('해치', [
-    { tag: 'pat', prompt: '패턴 (ANSI31 = 사선, SOLID = 채우기, NET = 격자)', value: hatchPat },
-    { tag: 'scale', prompt: '축척 (간격 = 3.175 × 축척)', value: String(hatchScale) },
-    { tag: 'ang', prompt: '각도 (도)', value: String(hatchAng) },
-  ]);
-  if (!v) return;
-  hatchPat = v.pat.toUpperCase() || 'ANSI31'; hatchScale = parseFloat(v.scale) || 1; hatchAng = parseFloat(v.ang) || 0;
+  if (!(await hatchDialog())) return;
+  const pat = hatchPattern(hatchPat)!;
   const loops: Pt[][] = [];
+  const fill = (): Entity[] | null => {
+    if (pat.name === 'SOLID') return [G({ type: 'fill', loops, color: 0 })];
+    return hatchLines(loops, pat, hatchScale, hatchAng)?.map(([p1, p2]) => G({ type: 'line', p1, p2, color: 0 })) ?? null;
+  };
+  let shown: Entity[] = [];
+  const tooMany = '해치 선이 너무 많습니다. 영역에 비해 축척이 작으니 축척을 키우세요.';
   for (;;) {
-    const r = await ed.getPoint(`내부 점 선택 또는 [객체 선택(S)] (${loops.length}개 경계, Enter 완료)`, undefined, undefined, ['객체 선택(S)']);
+    shown = loops.length ? (fill() ?? []).map(e => ({ ...e, color: 7 })) : [];
+    const r = await ed.getPoint(loops.length ? `다른 영역의 안쪽을 클릭하거나 Enter 로 완료 (${loops.length}개 경계)` : `${pat.ko} 해치를 넣을 닫힌 영역의 안쪽을 클릭`, undefined, () => shown, ['객체 선택(S)']);
     if (r === null) break;
     if (typeof r === 'string') {
       if (/^S|객체/i.test(r)) {
@@ -280,18 +235,11 @@ const HATCH: Cmd = async ed => {
         if (!pointInPoly(r, o.pts)) loops.push(o.pts);
       }
     }
-    ed.ov.preview = [G({ type: 'fill', loops })];
-    ed.redraw();
+    if (!fill()) ed.log(tooMany);
   }
-  ed.ov.preview = [];
   if (!loops.length) return;
-  const ents: Entity[] = [];
-  const sp = 3.175 * hatchScale, ang = (hatchAng * Math.PI) / 180;
-  if (hatchPat === 'SOLID') ents.push(G({ type: 'fill', loops, color: 0 }));
-  else {
-    const sets = hatchPat === 'NET' ? [ang, ang + Math.PI / 2] : hatchPat === 'ANSI31' ? [ang + Math.PI / 4] : [ang];
-    for (const a of sets) for (const [p, q] of hatchLines(loops, a, sp)) ents.push(G({ type: 'line', p1: p, p2: q, color: 0 }));
-  }
+  const ents = fill();
+  if (!ents) { ed.log(tooMany); return; }
   if (!ents.length) { ed.log('해치 간격이 너무 큽니다. 축척을 줄이세요.'); return; }
   ed.d.checkpoint();
   addGroup(ed.d, ents, ed.d.currentLayer, ed.d.currentColor);
@@ -300,32 +248,6 @@ const HATCH: Cmd = async ed => {
 };
 
 // ======================= modify =======================
-const STRETCH: Cmd = async ed => {
-  ed.log('걸치기 윈도우로 늘릴 부분을 선택하세요.');
-  const a = await ed.getPoint('걸치기 윈도우 첫 번째 구석', undefined, undefined);
-  if (!isPt(a)) return;
-  const b = await ed.getPoint('반대 구석', a, p => [G({ type: 'poly', pts: [a, { x: p.x, y: a.y }, p, { x: a.x, y: p.y }], bulges: [0, 0, 0, 0], closed: true })]);
-  if (!isPt(b)) return;
-  const box = { x1: Math.min(a.x, b.x), y1: Math.min(a.y, b.y), x2: Math.max(a.x, b.x), y2: Math.max(a.y, b.y) };
-  const inside = (p: Pt) => p.x >= box.x1 && p.x <= box.x2 && p.y >= box.y1 && p.y <= box.y2;
-  const ents = ed.d.ents.filter(e => ed.d.isEditable(e) && entInBox(ed.d, e, box, true));
-  if (!ents.length) { ed.log('선택된 객체가 없습니다.'); return; }
-  const apply = (e: Entity, dx: number, dy: number) => {
-    const mv = (p: Pt) => (inside(p) ? { x: p.x + dx, y: p.y + dy } : p);
-    if (entInBox(ed.d, e, box, false)) { transformEnt(e, matTranslate(dx, dy)); return; }
-    if (e.type === 'line') { e.p1 = mv(e.p1); e.p2 = mv(e.p2); }
-    else if (e.type === 'poly') e.pts = e.pts.map(mv);
-    else if (e.type === 'dim') { e.p1 = mv(e.p1); e.p2 = mv(e.p2); e.dp = mv(e.dp); }
-  };
-  const bp = await ed.getPoint('기준점 지정');
-  if (!isPt(bp)) return;
-  const tp = await ed.getPoint('두 번째 점 지정', bp, p => ents.map(e => { const c = JSON.parse(JSON.stringify(e)) as Entity; apply(c, p.x - bp.x, p.y - bp.y); c.id = -1; return c; }));
-  if (!isPt(tp)) return;
-  ed.d.checkpoint();
-  for (const e of ents) apply(e, tp.x - bp.x, tp.y - bp.y);
-  ed.modified();
-};
-
 /** Parameter of point p on a line (0..1). */
 const tOnLine = (e: LineEnt, p: Pt) => { const u = sub(e.p2, e.p1); return dot(sub(p, e.p1), u) / dot(u, u); };
 
@@ -412,36 +334,6 @@ const JOIN: Cmd = async ed => {
   ed.ov.selection.clear();
   ed.modified();
   ed.log(`${chain.length}개 세그먼트를 폴리선으로 결합했습니다${segs.length ? ` (연결되지 않은 ${segs.length}개 제외)` : ''}.`);
-};
-
-let chaD1 = 0, chaD2 = 0;
-const CHAMFER: Cmd = async ed => {
-  let e1: Entity | string | null;
-  for (;;) {
-    e1 = await ed.pickEntity(`첫 번째 선 선택 (거리1=${chaD1}, 거리2=${chaD2})`, ['거리(D)']);
-    if (typeof e1 === 'string') {
-      const a = await ed.getNumber('첫 번째 모따기 거리', chaD1); if (a !== null) chaD1 = a;
-      const b = await ed.getNumber('두 번째 모따기 거리', chaD1); if (b !== null) chaD2 = b;
-      continue;
-    }
-    break;
-  }
-  if (!e1) return;
-  const p1 = ed.lastPick;
-  const e2 = await ed.pickEntity('두 번째 선 선택');
-  if (!e2 || typeof e2 === 'string') return;
-  const p2 = ed.lastPick;
-  if (e1.type !== 'line' || e2.type !== 'line') { ed.log('선(LINE)끼리만 모따기할 수 있습니다.'); return; }
-  const X = lineLine(e1.p1, e1.p2, e2.p1, e2.p2);
-  if (!X) { ed.log('평행한 선입니다.'); return; }
-  const far = (e: LineEnt, p: Pt) => (dot(sub(p, X), sub(e.p2, X)) > 0 && dist(e.p2, X) > 1e-9 ? e.p2 : dot(sub(p, X), sub(e.p1, X)) > 0 ? e.p1 : (dist(e.p1, X) > dist(e.p2, X) ? e.p1 : e.p2));
-  const k1 = far(e1, p1), k2 = far(e2, p2);
-  const u1 = mul(sub(k1, X), 1 / dist(k1, X)), u2 = mul(sub(k2, X), 1 / dist(k2, X));
-  const T1 = add(X, mul(u1, chaD1)), T2 = add(X, mul(u2, chaD2));
-  ed.d.checkpoint();
-  e1.p1 = k1; e1.p2 = T1; e2.p1 = k2; e2.p2 = T2;
-  if (chaD1 > 0 || chaD2 > 0) ed.d.add<LineEnt>({ type: 'line', layer: e1.layer, color: e1.color, p1: T1, p2: T2 });
-  ed.modified();
 };
 
 const ARRAY: Cmd = async ed => {
@@ -536,7 +428,7 @@ const DRAWORDER: Cmd = async ed => {
 };
 
 // ======================= annotation =======================
-function arrow(tip: Pt, ang: number, size: number): Entity {
+export function arrow(tip: Pt, ang: number, size: number): Entity {
   const a = polar(tip, size, ang + 0.2), b = polar(tip, size, ang - 0.2);
   return G({ type: 'fill', loops: [[tip, a, b]], color: 0 });
 }
@@ -629,32 +521,15 @@ function chainDim(baseline: boolean): Cmd {
   };
 }
 
-const LEADER: Cmd = async ed => {
-  const pts: Pt[] = [];
-  const a = await ed.getPoint('지시선 화살표 위치 지정');
-  if (!isPt(a)) return;
-  pts.push(a);
-  for (;;) {
-    const r = await ed.getPoint('다음 점 지정 (Enter로 문자 입력)', pts[pts.length - 1], p => [G({ type: 'poly', pts: [...pts, p], bulges: [], closed: false })]);
-    if (!isPt(r)) break;
-    pts.push(r);
-  }
-  if (pts.length < 2) return;
-  const text = await ed.getString('주석 문자 입력');
-  const h = ed.d.dimH;
-  const last = pts[pts.length - 1], prevP = pts[pts.length - 2];
-  const right = last.x >= prevP.x;
-  const ents: Entity[] = [G({ type: 'poly', pts, bulges: pts.map(() => 0), closed: false, color: 0 }), arrow(pts[0], angleOf(pts[0], pts[1]), h * 1.2)];
-  if (text) ents.push(G({ type: 'text', p: { x: last.x + (right ? h * 0.5 : -h * 0.5), y: last.y - h / 2 }, h, rot: 0, text, align: right ? 0 : 2, color: 0 }));
-  ed.d.checkpoint();
-  addGroup(ed.d, ents, ed.d.currentLayer, ed.d.currentColor);
-  ed.modified();
-};
+/** Editor for multi-line texts and leaders (notes.ts); true = it was one of those. */
+let editNote: (ed: Editor, e: Entity) => Promise<boolean> = async () => false;
+export const setNoteEditor = (f: typeof editNote) => { editNote = f; };
 
 const TEXTEDIT: Cmd = async ed => {
   for (;;) {
     const e = await ed.pickEntity('편집할 문자 선택 (Enter 끝)');
     if (!e || typeof e === 'string') return;
+    if (await editNote(ed, e)) continue;
     if (e.type === 'text') {
       const v = await fieldsDialog('문자 편집', [{ tag: 't', prompt: '내용', value: e.text }, { tag: 'h', prompt: '높이', value: String(e.h) }]);
       if (!v) continue;
@@ -798,23 +673,18 @@ const PAN: Cmd = async ed => {
 
 const REGEN: Cmd = async ed => { ed.redraw(); ed.log('도면을 다시 그렸습니다.'); };
 
-// box helpers used by STRETCH preview
 void entBox; void boxValid; void entPaths; void entIntersections; void bulgeArc; void mid;
 
 export const MORE_COMMANDS: CmdDef[] = [
-  { name: 'ELLIPSE', ko: '타원', fn: ELLIPSE, aliases: ['EL'] },
   { name: 'SPLINE', ko: '스플라인', fn: SPLINE, aliases: ['SPL'] },
   { name: 'DONUT', ko: '도넛', fn: DONUT, aliases: ['DO'] },
   { name: 'XLINE', ko: '구성선', fn: ed => infLine(ed, false)(ed), aliases: ['XL'] },
   { name: 'RAY', ko: '광선', fn: ed => infLine(ed, true)(ed), aliases: [] },
   { name: 'REVCLOUD', ko: '구름형 수정기호', fn: REVCLOUD, aliases: [] },
-  { name: 'MTEXT', ko: '여러 줄 문자', fn: MTEXT, aliases: ['MT'] },
   { name: 'HATCH', ko: '해치', fn: HATCH, aliases: ['H', 'BH'] },
-  { name: 'STRETCH', ko: '신축', fn: STRETCH, aliases: ['S'] },
   { name: 'BREAK', ko: '끊기', fn: breakCmd(false), aliases: ['BR'] },
   { name: 'BREAKATPOINT', ko: '점에서 끊기', fn: breakCmd(true), aliases: [] },
   { name: 'JOIN', ko: '결합', fn: JOIN, aliases: ['J'] },
-  { name: 'CHAMFER', ko: '모따기', fn: CHAMFER, aliases: ['CHA'] },
   { name: 'ARRAY', ko: '배열', fn: ARRAY, aliases: ['AR'] },
   { name: 'MATCHPROP', ko: '특성 일치', fn: MATCHPROP, aliases: ['MA'] },
   { name: 'LENGTHEN', ko: '길이 조정', fn: LENGTHEN, aliases: ['LEN'] },
@@ -824,7 +694,6 @@ export const MORE_COMMANDS: CmdDef[] = [
   { name: 'DIMANGULAR', ko: '각도 치수', fn: DIMANGULAR, aliases: ['DAN', 'DIMANG'] },
   { name: 'DIMCONTINUE', ko: '연속 치수', fn: chainDim(false), aliases: ['DCO', 'DIMCONT'] },
   { name: 'DIMBASELINE', ko: '기준선 치수', fn: chainDim(true), aliases: ['DBA', 'DIMBASE'] },
-  { name: 'LEADER', ko: '지시선', fn: LEADER, aliases: ['LE', 'QLEADER', 'MLEADER', 'MLD'] },
   { name: 'TEXTEDIT', ko: '문자 편집', fn: TEXTEDIT, aliases: ['ED', 'DDEDIT'] },
   { name: 'LAYOFF', ko: '도면층 끄기', fn: LAYOFF, aliases: [] },
   { name: 'LAYISO', ko: '도면층 분리', fn: LAYISO, aliases: [] },

@@ -1,5 +1,5 @@
 // File import (DWG/DXF via LibreDWG WASM) and DXF export (AutoCAD R12 ASCII).
-import { LINETYPES, LT_NAMES } from './styles';
+import { LINETYPES, LT_NAMES, DEFAULT_DIMSTYLE, type DimStyle } from './styles';
 import { Drawing, BYLAYER, type Entity, type Pt, type Block, type Layout, type InsertEnt, type AttGeom, type TextEnt } from './model';
 import { TAU, normAng, polar, dimGeometry, ellipsePoints, insertMatrix, transformEnt, apply, matInvert, textWidth } from './geom';
 import { Dwg_File_Type, Dwg_Object_Type, LibreDwg } from '@mlightcad/libredwg-web';
@@ -447,6 +447,25 @@ function mviewXdata(e: Any): { vh: number; vc: Pt } | null {
 
 let lastReport: ImportReport = { imported: 0, skipped: {} };
 
+/** Dimension styles of the file, so new dimensions and leaders get the drawing's own text size and scale. */
+function readDimStyles(d: Drawing, db: Any) {
+  const size = (v: unknown, def: number) => (typeof v === 'number' && isFinite(v) && v > 0 ? v : def);
+  const list: DimStyle[] = [];
+  for (const s of (db.tables?.DIMSTYLE?.entries || []) as Any[]) {
+    const D = DEFAULT_DIMSTYLE;
+    if (!s.name || list.some(x => x.name.toUpperCase() === String(s.name).toUpperCase())) continue;
+    list.push({ name: s.name, txt: size(s.DIMTXT, D.txt), asz: size(s.DIMASZ, D.asz), exo: size(s.DIMEXO, D.exo), exe: size(s.DIMEXE, D.exe), gap: size(Math.abs(s.DIMGAP), D.gap),
+      dec: s.DIMDEC > 0 && s.DIMDEC <= 8 ? s.DIMDEC : D.dec, scale: size(s.DIMSCALE, 1), post: typeof s.DIMPOST === 'string' ? s.DIMPOST.replace('<>', '') : '' });
+  }
+  if (!list.length) return;
+  d.dimStyles = list;
+  const h = db.header ?? {};
+  const cur = list.find(s => s.name.toUpperCase() === String(h.DIMSTYLE ?? '').toUpperCase()) ?? list.find(s => s.name.toUpperCase() === 'ISO-25') ?? list[0];
+  d.currentDimStyle = cur.name;
+  // an overall scale set without saving it to the style (DIMSCALE typed in AutoCAD) is only in the header
+  cur.scale = size(h.DIMSCALE, cur.scale);
+}
+
 export function fromDatabase(db: Any, dxfPaper?: { flags: boolean[]; limmax?: Pt }, groupOf?: Map<string, string>): Drawing {
   const d = new Drawing();
   const rep: ImportReport = { imported: 0, skipped: {} };
@@ -463,6 +482,7 @@ export function fromDatabase(db: Any, dxfPaper?: { flags: boolean[]; limmax?: Pt
     d.textStyles.push({ name: st.name, font: /batang|myungjo|serif/i.test(st.font || '') ? 'batang' : /romans|simplex|txt|mono/i.test(st.font || '') ? 'mono' : '',
       height: st.fixedTextHeight || 0, width: st.widthFactor || 1, oblique: Math.abs(ob) > 2 * Math.PI ? ob : (ob * 180) / Math.PI });
   }
+  readDimStyles(d, db);
   for (const b of db.tables?.BLOCK_RECORD?.entries || []) {
     if (/^\*(Model|Paper)_Space/i.test(b.name)) continue;
     const blk: Block = { name: b.name, base: P(b.basePoint), ents: [] };
@@ -765,6 +785,8 @@ function exportDxfRaw(d: Drawing): string {
   w.g(9, '$INSUNITS'); w.g(70, d.insunits);
   w.g(9, '$CLAYER'); w.g(8, safeName(d.currentLayer));
   w.g(9, '$LTSCALE'); w.g(40, d.ltscale);
+  const ds = d.dimStyle(d.currentDimStyle);
+  if (ds) { w.g(9, '$DIMSCALE'); w.g(40, ds.scale); w.g(9, '$DIMTXT'); w.g(40, ds.txt); w.g(9, '$DIMASZ'); w.g(40, ds.asz); w.g(9, '$DIMSTYLE'); w.g(2, safeName(ds.name)); }
   w.g(9, '$HANDLING'); w.g(70, 1);
   w.g(9, '$HANDSEED'); w.g(5, 'EZCAD_HANDSEED'); // filled in once all entity handles are known
   d.syncLayout();
@@ -800,6 +822,13 @@ function exportDxfRaw(d: Drawing): string {
   for (const t of tstyles) {
     w.g(0, 'STYLE'); w.g(2, safeName(t.name)); w.g(70, 0); w.g(40, t.height || 0); w.g(41, t.width || 1); w.g(50, t.oblique || 0); w.g(71, 0); w.g(42, t.height || 2.5);
     w.g(3, t.font === 'mono' ? 'romans' : 'txt'); w.g(4, '');
+  }
+  w.g(0, 'ENDTAB');
+  w.g(0, 'TABLE'); w.g(2, 'DIMSTYLE'); w.g(70, d.dimStyles.length);
+  for (const s of d.dimStyles) {
+    w.g(0, 'DIMSTYLE'); w.g(2, safeName(s.name)); w.g(70, 0); w.g(3, dxfStr(s.post)); w.g(4, ''); w.g(5, ''); w.g(6, ''); w.g(7, '');
+    w.g(40, s.scale); w.g(41, s.asz); w.g(42, s.exo); w.g(43, 3.75); w.g(44, s.exe); w.g(140, s.txt); w.g(141, 2.5); w.g(144, 1); w.g(146, 1); w.g(147, s.gap);
+    w.g(73, 0); w.g(74, 0); w.g(77, 1); w.g(78, 8); w.g(172, 1);
   }
   w.g(0, 'ENDTAB');
   w.g(0, 'ENDSEC');

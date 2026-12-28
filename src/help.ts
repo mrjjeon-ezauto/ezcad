@@ -5,196 +5,25 @@ import { COMMANDS, type CmdDef } from './commands';
 import { TABS } from './ribbon';
 import { keyMap } from './shortcuts';
 import { modal } from './dialogs';
+import { DESC } from './desc';
 
-/** Short description of what a command does and how it asks (Korean). Commands without one show their name only. */
-export const DESC: Record<string, string> = {
-  LINE: '두 점을 찍어 선을 그립니다. 계속 점을 찍으면 이어서 그리고, Enter·Space·Esc 로 끝냅니다. C = 닫기, U = 마지막 선 취소.',
-  PLINE: '하나로 이어진 폴리선을 그립니다. A = 호 모드, L = 선 모드, C = 닫기, U = 취소.',
-  CIRCLE: '중심점과 반지름(또는 지름)으로 원을 그립니다. 2P = 지름의 두 끝점으로 그리기.',
-  ARC: '세 점(시작점, 두 번째 점, 끝점)을 지나는 호를 그립니다.',
-  RECTANG: '두 구석점으로 직사각형(닫힌 폴리선)을 그립니다. @가로,세로 로 크기를 바로 넣을 수 있습니다.',
-  POLYGON: '변의 수, 중심, 반지름으로 정다각형을 그립니다.',
-  ELLIPSE: '축의 끝점들로 타원을 그립니다.',
-  SPLINE: '여러 점을 지나는 부드러운 곡선을 그립니다.',
-  HATCH: '닫힌 영역 안을 찍거나 경계를 골라 해치(빗금·채우기)를 넣습니다.',
-  POINT: '점을 찍습니다.',
-  XLINE: '양쪽으로 끝없는 구성선을 그립니다 (작도 보조선).',
-  RAY: '한쪽으로 끝없는 광선을 그립니다.',
-  DONUT: '안지름·바깥지름으로 채워진 도넛(접속점 등)을 그립니다.',
-  REVCLOUD: '수정 부분을 표시하는 구름 모양 선을 그립니다.',
-  DIVIDE: '객체를 N등분하는 위치에 점(또는 블록)을 놓습니다.',
-  MEASURE: '객체를 정해진 길이마다 나눈 위치에 점을 놓습니다.',
-  BOUNDARY: '닫힌 영역 안을 찍어 그 경계를 폴리선으로 만듭니다.',
-  WIPEOUT: '뒤에 있는 객체를 가리는 빈 영역을 만듭니다.',
-  TABLE: '행·열 수와 내용을 넣어 표를 만듭니다. 표 안 문자도 찾기 및 바꾸기로 바꿀 수 있습니다.',
-  MTEXT: '두 구석점으로 영역을 정하고 여러 줄 문자를 입력합니다.',
-  TEXT: '삽입점, 높이, 각도를 정하고 한 줄 문자를 입력합니다. 문자를 더블클릭하면 그 자리에서 고칠 수 있습니다.',
-  TEXTEDIT: '문자를 골라 내용을 고칩니다 (문자 더블클릭과 같음).',
-  FIND: '도면의 문자·치수 문자·블록 속성·표 안 문자를 찾고 바꿉니다. 결과 목록에서 위치로 이동, 하나씩 바꾸기, 모두 바꾸기(한 번에 되돌리기 가능)를 할 수 있습니다. 자세한 사용법은 "찾기 및 바꾸기" 항목을 보세요.',
-  ERASE: '선택한 객체를 지웁니다 (Delete 키).',
-  MOVE: '선택한 객체를 기준점에서 목표점으로 옮깁니다.',
-  COPY: '선택한 객체를 기준점에서 여러 위치로 복사합니다.',
-  ROTATE: '기준점을 중심으로 객체를 회전합니다. 각도를 입력하거나 마우스로 정합니다.',
-  SCALE: '기준점을 중심으로 객체 크기를 바꿉니다.',
-  MIRROR: '두 점으로 정한 대칭선에 대해 객체를 뒤집어 복사(또는 이동)합니다.',
-  OFFSET: '거리를 넣고 객체를 고른 뒤 방향을 찍어 평행하게 복사합니다.',
-  TRIM: '다른 객체와 만나는 곳을 경계로, 찍은 부분을 잘라냅니다 (모든 객체가 경계). Enter 로 끝냅니다.',
-  EXTEND: '객체를 경계까지 늘립니다.',
-  FILLET: '두 선을 반지름 R 의 호로 둥글게 잇습니다. R 0 이면 모서리를 딱 맞춥니다.',
-  CHAMFER: '두 선의 모서리를 거리만큼 비스듬히 자릅니다.',
-  ARRAY: '객체를 직사각형(행·열) 또는 원형으로 여러 개 배열합니다.',
-  STRETCH: '크로싱 창(오른쪽→왼쪽)으로 고른 부분만 늘이거나 줄입니다.',
-  BREAK: '객체의 두 점 사이를 끊어 없앱니다.',
-  BREAKATPOINT: '객체를 한 점에서 두 개로 나눕니다.',
-  JOIN: '끝이 맞닿은 선·호·폴리선을 하나로 합칩니다.',
-  EXPLODE: '블록·폴리선·치수 등을 낱개 객체로 분해합니다.',
-  LENGTHEN: '선·호의 길이를 바꿉니다.',
-  PEDIT: '폴리선을 편집합니다 (닫기, 결합, 폭 등).',
-  ALIGN: '두 쌍의 점으로 객체를 이동·회전(·축척)해 맞춥니다.',
-  OVERKILL: '겹친 중복 객체를 지웁니다.',
-  PURGE: '쓰지 않는 블록·도면층·스타일을 정리합니다.',
-  DRAWORDER: '객체를 앞이나 뒤로 보냅니다.',
-  MATCHPROP: '원본 객체의 도면층·색·선종류를 다른 객체에 그대로 적용합니다.',
-  PROPERTIES: '특성 창을 열어 선택한 객체의 도면층·색·크기·문자 등을 고칩니다 (Ctrl+1).',
-  CHPROP: '선택한 객체의 특성(도면층·색 등)을 명령창에서 바꿉니다.',
-  LIST: '선택한 객체의 정보를 명령 기록에 보여 줍니다.',
-  DIST: '두 점 사이의 거리와 각도를 잽니다.',
-  AREA: '점들로 둘러싼 영역(또는 객체)의 면적과 둘레를 잽니다.',
-  ID: '찍은 점의 좌표를 보여 줍니다.',
-  QSELECT: '종류·도면층·색 등 조건으로 객체를 한꺼번에 선택합니다.',
-  SELECTALL: '보이는 모든 객체를 선택합니다 (Ctrl+A).',
-  GROUP: '선택한 객체를 그룹으로 묶어 한 번에 선택되게 합니다.',
-  UNGROUP: '그룹을 풉니다.',
-  DIMLINEAR: '두 점을 찍고 치수선 위치를 정해 수평·수직 치수를 넣습니다.',
-  DIMALIGNED: '두 점을 잇는 방향 그대로 치수를 넣습니다.',
-  DIMRADIUS: '원·호의 반지름 치수를 넣습니다.',
-  DIMDIAMETER: '원·호의 지름 치수를 넣습니다.',
-  DIMANGULAR: '두 선 사이의 각도 치수를 넣습니다.',
-  DIMCONTINUE: '마지막 치수에 이어 연속 치수를 넣습니다.',
-  DIMBASELINE: '마지막 치수의 기준선에서 병렬 치수를 넣습니다.',
-  DIMORDINATE: '원점 기준 X·Y 세로좌표 치수를 넣습니다.',
-  QDIM: '여러 객체를 골라 연속 치수를 한 번에 넣습니다.',
-  LEADER: '화살표 지시선과 설명 문자를 넣습니다.',
-  STYLE: '문자 스타일(글꼴, 높이, 폭 비율)을 만들고 고칩니다.',
-  DIMSTYLE: '치수 스타일(문자 높이, 화살표, 소수 자릿수)을 만들고 고칩니다.',
-  DIMSCALE: '치수 전체 축척을 바꿉니다.',
-  LINETYPE: '선종류(점선, 일점쇄선 등)를 불러오고 현재 선종류를 정합니다.',
-  LTSCALE: '선종류 패턴 크기를 바꿉니다.',
-  LAYER: '도면층 창을 엽니다. 켜기/끄기, 잠금, 색, 선종류를 바꿉니다.',
-  LAYOFF: '찍은 객체의 도면층을 끕니다.',
-  LAYISO: '선택한 객체의 도면층만 남기고 나머지를 끕니다.',
-  LAYON: '모든 도면층을 켭니다.',
-  LAYLCK: '찍은 객체의 도면층을 잠급니다 (보이지만 고칠 수 없음).',
-  LAYULK: '찍은 객체의 도면층 잠금을 풉니다.',
-  LAYCUR: '선택한 객체를 현재 도면층으로 옮깁니다.',
-  LAYMCUR: '찍은 객체의 도면층을 현재 도면층으로 정합니다.',
-  LAYMCH: '선택한 객체를 대상 객체의 도면층으로 옮깁니다.',
-  BLOCK: '선택한 객체를 이름 붙인 블록으로 만듭니다.',
-  INSERT: '블록을 골라 도면에 삽입합니다.',
-  WBLOCK: '블록이나 선택한 객체를 별도 도면 파일로 저장합니다.',
-  ATTDEF: '블록에 넣을 속성(태그·프롬프트·기본값)을 정의합니다.',
-  ATTEDIT: '블록을 골라 속성 값(TAG, SPEC 등)을 고칩니다.',
-  BATTMAN: '블록의 속성 정의를 관리합니다.',
-  ATTSYNC: '블록 정의의 속성 변경을 삽입된 블록들에 반영합니다.',
-  XATTACH: '다른 도면을 외부참조로 붙입니다.',
-  XREF: '외부참조 목록을 보고 다시 불러오거나 분리합니다.',
-  COPYCLIP: '선택한 객체를 클립보드에 복사합니다 (Ctrl+C). 다른 도면 탭에 붙여 넣을 수 있습니다.',
-  CUTCLIP: '선택한 객체를 잘라 클립보드에 넣습니다 (Ctrl+X).',
-  COPYBASE: '기준점을 정해 복사합니다 (Ctrl+Shift+C).',
-  PASTECLIP: '클립보드 내용을 찍은 위치에 붙여 넣습니다 (Ctrl+V).',
-  PASTEORIG: '복사한 도면과 같은 좌표에 붙여 넣습니다 (Ctrl+Shift+V).',
-  UNDO: '마지막 작업을 되돌립니다 (Ctrl+Z).',
-  REDO: '되돌린 작업을 다시 합니다 (Ctrl+Y).',
-  ZOOM: '창으로 확대합니다. E = 도면 범위 전체, W = 윈도우.',
-  ZOOMEXTENTS: '도면 전체가 보이게 맞춥니다 (가운데 버튼 두 번 클릭).',
-  PAN: '화면을 끌어 옮깁니다 (가운데 버튼 끌기).',
-  REGEN: '화면을 다시 그립니다.',
-  NEW: '새 도면 탭을 엽니다 (Ctrl+N).',
-  OPEN: 'DWG·DXF 도면을 엽니다 (Ctrl+O). 여러 도면을 탭으로 함께 열 수 있습니다.',
-  QSAVE: '현재 도면을 저장합니다 (Ctrl+S).',
-  SAVEAS: '다른 이름이나 형식(DWG/DXF)으로 저장합니다 (Ctrl+Shift+S).',
-  CLOSE: '현재 도면 탭을 닫습니다 (Ctrl+W).',
-  CLOSEALL: '열린 도면을 모두 닫습니다.',
-  QUIT: 'EZCAD를 종료합니다 (Ctrl+Q). 저장하지 않은 도면이 있으면 도면마다 저장 여부를 묻습니다. 창 닫기 버튼도 같습니다.',
-  NEXTDOC: '다음 도면 탭으로 (Ctrl+Tab).',
-  PREVDOC: '이전 도면 탭으로 (Ctrl+Shift+Tab).',
-  PLOT: '출력 창을 엽니다 (Ctrl+P). 프린터·PDF, 용지, 영역(범위·창·도곽), 축척, 미리보기를 정합니다.',
-  PREVIEW: '출력 미리보기를 봅니다.',
-  PUBLISH: '여러 도곽·여러 도면을 한 번에 출력하거나 한 PDF로 묶습니다.',
-  PDFIMPORT: 'PDF 파일의 선과 문자를 CAD 객체로 가져옵니다 (스캔 이미지 PDF는 안 됨).',
-  ALIASEDIT: '명령 별칭(L, C, TR…)과 Ctrl 단축키, 오른쪽 클릭 동작을 바꿉니다.',
-  OPTIONS: '화면 색, 마우스 휠, 자동 저장, 더블클릭 편집 등 프로그램 설정을 바꿉니다.',
-  DSETTINGS: '객체 스냅 종류, 그리드·스냅 간격, 극좌표 각도를 정합니다.',
-  UNITS: '도면 단위(mm 등)를 정합니다.',
-  AUTOSAVERESTORE: '자동 저장된 도면을 불러옵니다 (프로그램이 갑자기 꺼졌을 때).',
-  RESETUI: '리본·패널 배치를 처음 상태로 되돌립니다.',
-  RIBBON: '리본 크기를 전체/작게/숨김으로 바꿉니다.',
-  COMMANDLINE: '명령 기록 창을 접거나 폅니다 (Ctrl+9).',
-  CLEANSCREEN: '리본·패널을 숨겨 도면 영역을 넓힙니다 (Ctrl+0).',
-  HELP: '이 도움말을 엽니다 (F1). 명령 중에 F1 을 누르면 그 명령 설명이 바로 열립니다.',
-  ABOUT: 'EZCAD 버전 정보를 봅니다.',
-  SYMPALETTE: '전기 심볼 팔레트를 엽니다. 심볼을 눌러 도면에 놓습니다.',
-  SYMBOL: '이름으로 전기 심볼을 삽입합니다.',
-  WIRE: '전선(WIRE 도면층)을 그립니다.',
-  WIRENO: '전선에 선번호를 차례로 붙입니다.',
-  JUNCTION: '전선 접속점(●)을 놓습니다.',
-  LADDER: '래더(시퀀스) 도면의 모선과 가로줄을 그립니다.',
-  BOM: '도면의 심볼에서 부품표를 만들어 표나 CSV 로 냅니다.',
-  IOLIST: 'PLC 입출력 심볼로 I/O 리스트를 만듭니다.',
-  CROSSREF: '코일과 접점의 교차 참조 번호를 붙입니다.',
-  TITLEBLOCK: 'A3 도곽(표제란)을 넣습니다.',
-  SYMNEW: '선택한 객체로 새 심볼을 등록합니다.',
-  SYMEDIT: '등록한 심볼 모양을 고칩니다.',
-  SYMSAVE: '편집한 심볼을 저장합니다.',
-  SYMREPLACE: '도면에 놓인 심볼을 다른 모양으로 바꿉니다.',
-  SYMLIB: '내 심볼 라이브러리를 보고 내보내기(.ezsym)·가져오기 합니다.',
-  MBOLT: '규격(M 호칭)과 길이로 육각 볼트를 그립니다.',
-  MSCREW: '렌치볼트를 그립니다.',
-  MNUT: '육각 너트를 그립니다.',
-  MWASHER: '평와셔를 그립니다.',
-  MBEARING: '베어링 단면을 그립니다.',
-  MHOLE: '탭·보어 구멍을 그립니다.',
-  CENTERMARK: '원·호에 중심 표시를 넣습니다.',
-  CENTERLINE: '두 선 사이에 중심선을 그립니다.',
-  TOLERANCE: '기하공차 틀을 넣습니다.',
-  DATUM: '데이텀 기호를 넣습니다.',
-  ROUGHNESS: '표면 거칠기 기호를 넣습니다.',
-  WELD: '용접 기호를 넣습니다.',
-  BALLOON: '부품 번호 풍선을 넣습니다.',
-  SECTIONMARK: '단면 표시(A-A)를 넣습니다.',
-  DRAWFRAME: '용지 크기별 도면 양식을 넣습니다.',
-  PARTSLIST: '부품란 표를 넣습니다.',
-  LAYOUT: '배치(종이 공간) 탭으로 갑니다.',
-  MODEL: '모형 공간으로 돌아갑니다.',
-  NEWLAYOUT: '새 배치를 만듭니다.',
-  PAGESETUP: '배치의 용지와 출력 설정을 정합니다.',
-  MVIEW: '배치에 뷰포트를 만듭니다.',
-  VPSCALE: '뷰포트 축척을 정합니다.',
-  MSPACE: '뷰포트 안으로 들어가 모형을 고칩니다.',
-  PSPACE: '종이 공간으로 나옵니다.',
-  VPMAX: '뷰포트를 화면 가득 키웁니다.',
-  BOX: '3D 상자 솔리드를 만듭니다.',
-  CYLINDER: '3D 원통 솔리드를 만듭니다.',
-  SPHERE: '3D 구 솔리드를 만듭니다.',
-  CONE: '3D 원뿔 솔리드를 만듭니다.',
-  WEDGE: '3D 쐐기 솔리드를 만듭니다.',
-  TORUS: '3D 토러스 솔리드를 만듭니다.',
-  EXTRUDE: '닫힌 2D 도형을 높이만큼 돌출해 솔리드로 만듭니다.',
-  REVOLVE: '2D 도형을 축 둘레로 회전해 솔리드로 만듭니다.',
-  UNION: '솔리드를 합칩니다.',
-  SUBTRACT: '솔리드에서 다른 솔리드를 뺍니다.',
-  INTERSECT: '솔리드의 겹친 부분만 남깁니다.',
-  '3DORBIT': '3D 화면을 돌려 봅니다.',
-  VIEWBASE: '3D 솔리드에서 2D 정면·평면·측면도를 만듭니다.',
-  FLATSHOT: '현재 3D 보기를 2D 선으로 투영합니다.',
-  MASSPROP: '솔리드의 부피·질량·무게중심을 보여 줍니다.',
-};
 
 interface Topic { id: string; title: string; html: string }
 const k = (s: string) => `<kbd>${s}</kbd>`;
 const c = (s: string) => `<a class="hcmd" data-cmd="${s}">${s}</a>`;
 
 const TOPICS: Topic[] = [
+  {
+    id: 'new', title: '새로운 기능 (v1.7.0)', html: `
+    <ul><li><b>그리는 방법을 그림으로 선택</b>: 원 · 호 · 타원 · 다각형 · 지시선 아이콘의 ▾ 를 누릅니다. <a class="htopic" data-id="draw">자세히</a></li>
+    <li><b>해치 무늬 24가지</b>를 그림으로 보고 고릅니다 (${c('HATCH')}).</li>
+    <li><b>회전 · 축척</b>: 입력한 각도와 비율이 그대로 적용됩니다. 복사(C)와 참조(R)도 됩니다 (${c('ROTATE')} ${c('SCALE')}).</li>
+    <li><b>신축</b>: 결과가 바로 화면에 나타나고 되돌리기도 됩니다 (${c('STRETCH')}).</li>
+    <li><b>모깎기 · 모따기</b>: 폴리선에도 쓸 수 있습니다 (${c('FILLET')} ${c('CHAMFER')}).</li>
+    <li><b>간격띄우기</b>: 안내와 미리보기가 나옵니다 (${c('OFFSET')}).</li>
+    <li><b>여러 줄 문자</b> 입력창 (${c('MTEXT')}). 별칭 <code>T</code> 는 이제 여러 줄 문자이고, 한 줄 문자는 <code>DT</code> 입니다.</li>
+    <li><b>지시선</b>: 문자 크기가 치수 축척을 따르고, 문자를 선 위에 놓을 수 있습니다 (${c('LEADER')}).</li>
+    <li><b>저장 확인 창</b>: ${k('Enter')} = 저장, ${k('Esc')} = 취소로 바로 답할 수 있습니다.</li></ul>` },
   {
     id: 'start', title: '시작하기', html: `
     <p>EZCAD 는 AutoCAD 와 같은 방식으로 쓰는 2D CAD 입니다. 명령은 세 가지 방법으로 실행합니다.</p>
@@ -222,7 +51,7 @@ const TOPICS: Topic[] = [
     <tr><td>오른쪽 → 왼쪽 끌기</td><td>크로싱 선택 (창에 걸친 것도 모두)</td></tr>
     <tr><td>${k('Shift')} + 클릭</td><td>선택에서 빼기</td></tr>
     <tr><td>오른쪽 클릭</td><td>Enter (명령 중) / 바로가기 메뉴. 동작은 ${c('ALIASEDIT')} 에서 정합니다.</td></tr>
-    <tr><td>문자 더블클릭</td><td>그 자리에서 문자 고치기</td></tr>
+    <tr><td>문자·지시선 더블클릭</td><td>내용 고치기 (여러 줄 문자와 지시선은 입력창이 열립니다)</td></tr>
     <tr><td>선택 후 파란 그립 클릭</td><td>점 끌어 늘이기·이동</td></tr></table>` },
   {
     id: 'input', title: '좌표와 값 입력', html: `
@@ -243,6 +72,35 @@ const TOPICS: Topic[] = [
     <tr><td>${k('F10')}</td><td>극좌표 추적 (정해진 각도로 끌림)</td></tr>
     <tr><td>${k('F11')}</td><td>객체 스냅 추적</td></tr></table>
     <p>스냅 종류와 간격은 ${c('DSETTINGS')} 에서, 상태 표시줄 버튼을 오른쪽 클릭해서도 바꿀 수 있습니다.</p>` },
+  {
+    id: 'draw', title: '그리기 방법', html: `
+    <p>아이콘 그림을 누르면 기본 방법으로 시작하고, <b>▾</b> 를 누르면 다른 방법을 그림으로 고릅니다.</p>
+    <table class="htab">
+    <tr><td>${c('CIRCLE')} 원</td><td>중심점+반지름, 중심점+지름, 2점(지름의 양 끝), 3점, 접선 두 개+반지름, 접선 세 개</td></tr>
+    <tr><td>${c('ARC')} 호</td><td>3점, 중심점+반지름+각도, 시작점·중심점·끝점을 조합한 방법</td></tr>
+    <tr><td>${c('ELLIPSE')} 타원</td><td>중심점+두 축의 반길이, 축의 양 끝점, 타원형 호</td></tr>
+    <tr><td>${c('POLYGON')} 다각형</td><td>원에 내접(꼭짓점까지), 원에 외접(변까지), 한 변의 두 점</td></tr></table>
+    <h4>다각형 예: 맞변 거리 30 인 육각형</h4>
+    <ol><li>다각형 ▾ › <b>원에 외접 (변까지)</b> 를 누릅니다.</li><li><code>6</code> ${k('Enter')} 로 변의 수를 넣고 중심을 클릭합니다.</li><li>중심에서 변까지의 거리 <code>15</code> ${k('Enter')}.</li></ol>
+    <h4>해치</h4>
+    <ol><li>${c('HATCH')} 창에서 무늬를 고르고 축척(클수록 넓은 간격)과 각도를 정합니다.</li><li><b>영역 선택</b>을 누르고 닫힌 영역의 안쪽을 클릭한 뒤 ${k('Enter')}. 영역 안의 구멍은 비워 둡니다.</li></ol>` },
+  {
+    id: 'edit', title: '편집 방법', html: `
+    <table class="htab">
+    <tr><td>${c('STRETCH')} 신축</td><td>늘일 끝부분만 <b>오른쪽 → 왼쪽</b> 창으로 감싸고 ${k('Enter')}, 기준점과 옮길 점을 찍습니다. 거리를 숫자로 넣어도 됩니다.</td></tr>
+    <tr><td>${c('ROTATE')} 회전</td><td>객체 선택 ${k('Enter')}, 기준점 클릭, 각도 입력. <code>90</code> 은 반시계 방향, <code>-90</code> 은 시계 방향. <code>C</code> = 원본을 남기고 회전, <code>R</code> = 참조 각도.</td></tr>
+    <tr><td>${c('SCALE')} 축척</td><td>객체 선택 ${k('Enter')}, 기준점 클릭, 비율 입력. <code>2</code> 두 배, <code>0.5</code> 절반, <code>1/50</code> 도 됩니다. <code>C</code> = 복사, <code>R</code> = 참조 길이에 맞추기.</td></tr>
+    <tr><td>${c('OFFSET')} 간격띄우기</td><td>선을 일정한 간격으로 나란히 복사합니다 (벽 두께, 배관 폭, 테두리). 간격 입력, 선 클릭, 복사할 쪽 클릭. <code>T</code> = 지나갈 점으로 정하기.</td></tr>
+    <tr><td>${c('FILLET')} 모깎기</td><td>반지름을 넣고 두 선을 클릭하면 둥글게 이어집니다. 반지름 <code>0</code> 은 떨어진 두 선을 뾰족한 모서리로 잇습니다. 폴리선은 <code>P</code> 로 모든 모서리를 한 번에.</td></tr>
+    <tr><td>${c('CHAMFER')} 모따기</td><td><code>D</code> 로 거리를 정하고 두 변을 클릭합니다. 폴리선은 <code>P</code>.</td></tr></table>
+    <p>잘못되면 ${k('Ctrl+Z')} 로 되돌립니다.</p>` },
+  {
+    id: 'note', title: '문자와 지시선', html: `
+    <ul><li><b>한 줄 문자</b> ${c('TEXT')} (<code>DT</code>): 위치, 높이, 각도를 정하고 입력합니다.</li>
+    <li><b>여러 줄 문자</b> ${c('MTEXT')} (<code>T</code>, <code>MT</code>): 두 구석점으로 칸을 정하면 입력창이 열립니다. ${k('Enter')} 는 줄 바꿈, ${k('Ctrl+Enter')} 는 확인. 칸의 폭에 맞춰 줄이 바뀝니다.</li>
+    <li><b>지시선</b> ${c('LEADER')}: 화살표 끝과 꺾을 점을 찍고 ${k('Enter')}, 문자를 입력합니다. ▾ 에서 문자를 <b>선 위</b> 또는 <b>선 끝 옆</b>에 놓을지 고릅니다.</li></ul>
+    <p>지시선 문자 높이는 <b>치수 스타일의 문자 높이 × 치수 전체 축척</b>입니다. ${c('DIMSCALE')} 을 바꾸면 함께 바뀝니다 (예: 1:50 도면이면 50). 높이를 따로 정하려면 <code>H</code>.</p>
+    <p>저장한 도면을 다시 열면 지시선은 일반 객체가 되어, 그 뒤에 치수 축척을 바꿔도 따라 바뀌지 않습니다.</p>` },
   {
     id: 'find', title: '찾기 및 바꾸기', html: `
     <p>${c('FIND')} (별칭 <code>FND</code>, 리본 홈 › 주석 ▾ / 주석 › 문자) 는 도면 안의 글자를 찾아 바꿉니다.</p>
@@ -344,6 +202,7 @@ export function showHelp(at?: string) {
   const run = (name: string) => { close(); runner?.(name); };
   const wire = () => {
     art.querySelectorAll<HTMLElement>('.hcmd').forEach(a => (a.onclick = () => show('cmd:' + a.dataset.cmd)));
+    art.querySelectorAll<HTMLElement>('.htopic').forEach(a => (a.onclick = () => show(a.dataset.id!)));
     art.querySelectorAll<HTMLElement>('[data-run]').forEach(b => (b.onclick = () => run(b.dataset.run!)));
     art.scrollTop = 0;
   };

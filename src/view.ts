@@ -600,6 +600,7 @@ export class View {
       c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x + (dx / l) * ext, b.y + (dy / l) * ext); c.stroke();
       last = b;
     }
+    if (!last && ov.tip && ov.cursor) last = this.toScreen(ov.cursor);
     if (ov.tip && last) {
       c.setLineDash([]);
       c.font = '12px sans-serif';

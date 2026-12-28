@@ -22,6 +22,13 @@ export interface PointReq {
   pick?: boolean;
   /** Only typed input is expected (no point picking in the drawing). */
   textOnly?: boolean;
+  /** A typed plain number is a value (angle, scale factor, radius…) and comes back as text; without this it is
+   *  a distance from the base point toward the cursor. */
+  numeric?: boolean;
+  /** Free text is typed (Space is part of it, not Enter). */
+  freeText?: boolean;
+  /** Text shown beside the cursor (current angle, radius…). */
+  tip?: (p: Pt) => string;
 }
 
 export interface Settings {
@@ -65,6 +72,10 @@ export class Editor {
   snapOverride: SnapKind | null = null;
   /** Keywords of the current prompt (for the right-click menu). */
   get keywords(): string[] { return this.pending?.req.keywords ?? []; }
+  /** Free text is being typed: Space belongs to the text. */
+  get wantsText(): boolean { return !!this.pending?.req.freeText; }
+  /** Crossing window that made the current selection (STRETCH started with objects already selected uses it). */
+  crossBox: Box | null = null;
 
   // UI callbacks
   onPrompt: (s: string) => void = () => {};
@@ -120,8 +131,8 @@ export class Editor {
     });
   }
 
-  async getPoint(prompt: string, base?: Pt, preview?: (p: Pt) => Entity[], keywords?: string[]): Promise<Pt | string | null> {
-    const r = await this.ask({ prompt, base, preview, keywords, allowEnter: true });
+  async getPoint(prompt: string, base?: Pt, preview?: (p: Pt) => Entity[], keywords?: string[], opts?: Pick<PointReq, 'numeric' | 'tip'>): Promise<Pt | string | null> {
+    const r = await this.ask({ prompt, base, preview, keywords, allowEnter: true, ...opts });
     if (r.kind === 'point') return r.p;
     if (r.kind === 'enter') return null;
     return r.text;
@@ -134,6 +145,7 @@ export class Editor {
       if (r.kind === 'enter') return def ?? null;
       if (r.kind === 'point') {
         if (base) return dist(base, r.p);
+        this.log(def !== undefined ? `먼저 숫자를 입력하고 Enter 를 누르세요. (그냥 Enter = ${def})` : '먼저 숫자를 입력하고 Enter 를 누르세요.');
         continue;
       }
       const v = parseFloat(r.text);
@@ -142,8 +154,8 @@ export class Editor {
     }
   }
 
-  async getString(prompt: string, def?: string): Promise<string | null> {
-    const r = await this.ask({ prompt: def !== undefined ? `${prompt} <${def}>` : prompt, allowEnter: true, textOnly: true });
+  async getString(prompt: string, def?: string, freeText = false): Promise<string | null> {
+    const r = await this.ask({ prompt: def !== undefined ? `${prompt} <${def}>` : prompt, allowEnter: true, textOnly: true, freeText });
     if (r.kind === 'text') return r.text;
     if (r.kind === 'enter') return def ?? null;
     return null;
@@ -227,6 +239,7 @@ export class Editor {
     if (!add) this.ov.selection.clear();
     for (const e of this.d.ents) if (this.d.isEditable(e) && entInBox(this.d, e, box, crossing)) this.selectHit(e, true);
     this.ov.window = null;
+    this.crossBox = crossing ? box : null;
     this.redrawView(); // only the selection changed
   }
 
@@ -329,6 +342,9 @@ export class Editor {
       const p = this.resolveCursor(this.lastCursorWorld).p;
       this.ov.preview = [{ type: 'line', id: -1, layer: '0', color: 7, p1: req.base, p2: p }];
     }
+    if (req?.tip) {
+      try { this.ov.tip = req.tip(this.resolveCursor(this.lastCursorWorld).p); } catch { /* ignore */ }
+    }
     if (light) this.redrawView(); else this.redraw();
   }
 
@@ -415,7 +431,8 @@ export class Editor {
       if (req.allowEnter) this.feed({ kind: 'enter' });
       return;
     }
-    const pt = this.parsePoint(txt, req.base);
+    const plain = /^-?(\d+\.?\d*|\.\d+)$/.test(txt);
+    const pt = req.textOnly || (req.numeric && plain) ? null : this.parsePoint(txt, req.base);
     if (pt && !req.pick) { this.feed({ kind: 'point', p: pt }); return; }
     // keyword abbreviations: match by uppercase prefix letters
     if (req.keywords) {
@@ -456,6 +473,7 @@ export class Editor {
       const p = this.pending;
       this.pending = null;
       this.ov.preview = [];
+      this.ov.tip = null; this.ov.guides = [];
       this.ov.window = null;
       this.ov.picking = false;
       p.reject(new Cancel());

@@ -106,6 +106,17 @@ export interface Block {
   conns?: Pt[];
   /** External reference: drawing file this block mirrors. */
   xref?: { path: string; status: 'loaded' | 'unloaded' | 'notfound' };
+  /** Leader drawn by this (anonymous) block: its parts are rebuilt when the dimension style or the text changes. */
+  leader?: LeaderInfo;
+}
+/** What a leader is made from. */
+export interface LeaderInfo {
+  pts: Pt[]; text: string;
+  /** Text above the landing line, or at its end. */
+  pos: 'above' | 'end';
+  style: string;
+  /** Fixed text height; unset = the dimension style's text height x scale. */
+  h?: number;
 }
 
 export class Drawing {
@@ -179,6 +190,9 @@ export class Drawing {
     if (this.editDepth > 0) this.cur.add(ent); else this.epoch++;
     return ent;
   }
+
+  /** Add or replace a block definition during an edit (the undo text of the blocks is made again). */
+  setBlock(b: Block) { this.blocks.set(b.name, b); this.blocksJson = null; }
 
   layer(name: string): Layer | undefined {
     // called for every entity on every redraw: cache the case-insensitive lookup per revision

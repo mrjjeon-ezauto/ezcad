@@ -5,6 +5,7 @@ import { COMMANDS } from './commands';
 import { icon } from './icons';
 import { showMenu } from './options';
 import { modal } from './dialogs';
+import { DESC } from './desc';
 
 export interface Panel {
   title: string;
@@ -110,8 +111,17 @@ export const APP_MENU = ['NEW', 'OPEN', 'QSAVE', 'SAVEAS', '-', 'PLOT', 'PREVIEW
 /** Quick access toolbar. */
 export const QUICK = ['NEW', 'OPEN', 'QSAVE', 'UNDO', 'REDO', 'PLOT'];
 
+/** Ways of drawing offered under a button's ▾ (each is a command of its own). */
+export const FLYOUTS: Record<string, string[]> = {
+  CIRCLE: ['CIRCLE_CR', 'CIRCLE_CD', '-', 'CIRCLE_2P', 'CIRCLE_3P', '-', 'CIRCLE_TTR', 'CIRCLE_TTT'],
+  ARC: ['ARC_3P', 'ARC_CR', '-', 'ARC_SCE', 'ARC_SCA', 'ARC_SCL', '-', 'ARC_SEA', 'ARC_SED', 'ARC_SER', '-', 'ARC_CSE', 'ARC_CSA', 'ARC_CSL'],
+  ELLIPSE: ['ELLIPSE_C', 'ELLIPSE_AE', 'ELLIPSE_ARC'],
+  POLYGON: ['POLYGON_IN', 'POLYGON_OUT', 'POLYGON_EDGE'],
+  LEADER: ['LEADER_ABOVE', 'LEADER_END'],
+};
+
 const def = (name: string) => COMMANDS.find(c => c.name === name);
-const tip = (name: string) => { const d = def(name); return d ? `${d.ko} (${name}${d.aliases.length ? ', ' + d.aliases[0] : ''})` : name; };
+const tip = (name: string) => { const d = def(name); return d ? `${d.ko} (${name}${d.aliases.length ? ', ' + d.aliases[0] : ''})${DESC[name] ? '\n' + DESC[name] : ''}` : name; };
 
 export interface RibbonHost {
   run: (name: string) => void;
@@ -124,9 +134,20 @@ export interface RibbonHost {
 let current = localStorage.getItem('ezcad.ribtab') || 'home';
 let popup: HTMLElement | null = null;
 const closePopup = () => { popup?.remove(); popup = null; };
-window.addEventListener('mousedown', ev => { if (popup && !popup.contains(ev.target as Node) && !(ev.target as HTMLElement).closest?.('.rmore, .appmenu-btn')) closePopup(); }, true);
+window.addEventListener('mousedown', ev => { if (popup && !popup.contains(ev.target as Node) && !(ev.target as HTMLElement).closest?.('.rmore, .appmenu-btn, .rfly')) closePopup(); }, true);
 window.addEventListener('keydown', ev => { if (ev.key === 'Escape') closePopup(); }, true);
 
+/** The ▾ of a button that has several ways of drawing. */
+function addFlyout(b: HTMLButtonElement, name: string, h: RibbonHost) {
+  const items = FLYOUTS[name]?.filter(n => n === '-' || def(n));
+  if (!items) return;
+  const f = document.createElement('i');
+  f.className = 'rfly';
+  f.textContent = '▾';
+  f.title = '그리는 방법 고르기';
+  f.onclick = ev => { ev.stopPropagation(); const same = popup?.dataset.fly === name; closePopup(); if (same) return; showPopup(b, items, h, 'rpopup fly'); popup!.dataset.fly = name; };
+  b.appendChild(f);
+}
 function bigBtn(name: string, h: RibbonHost, key = ''): HTMLButtonElement {
   const b = document.createElement('button');
   if (key) { b.dataset.panel = key; b.dataset.kind = 'large'; }
@@ -135,6 +156,7 @@ function bigBtn(name: string, h: RibbonHost, key = ''): HTMLButtonElement {
   b.title = tip(name);
   b.innerHTML = icon(name) + `<span>${def(name)?.ko ?? name}</span>`;
   b.onclick = () => { closePopup(); h.run(name); };
+  addFlyout(b, name, h);
   return b;
 }
 function smallBtn(name: string, h: RibbonHost, key = '', kind: Kind = 'small'): HTMLButtonElement {
@@ -145,6 +167,7 @@ function smallBtn(name: string, h: RibbonHost, key = '', kind: Kind = 'small'): 
   b.title = tip(name);
   b.innerHTML = icon(name) + `<span>${def(name)?.ko ?? name}</span>`;
   b.onclick = () => { closePopup(); h.run(name); };
+  if (kind !== 'more') addFlyout(b, name, h);
   return b;
 }
 
@@ -158,6 +181,7 @@ function showPopup(anchor: HTMLElement, items: string[], h: RibbonHost, cls = 'r
   }
   if (key) p.dataset.panel = key;
   const r = anchor.getBoundingClientRect();
+  p.style.maxHeight = `${window.innerHeight - r.bottom - 10}px`; p.style.overflowY = 'auto';
   p.style.left = `${Math.max(4, Math.min(r.left, window.innerWidth - 230))}px`;
   p.style.top = `${r.bottom + 2}px`;
   document.body.appendChild(p);
@@ -338,7 +362,7 @@ export function renderAppBar(h: RibbonHost) {
 
 export function highlight(h: RibbonHost) {
   const a = h.active();
-  document.querySelectorAll<HTMLElement>('.rbtn').forEach(b => b.classList.toggle('active', b.dataset.cmd === a));
+  document.querySelectorAll<HTMLElement>('.rbtn').forEach(b => b.classList.toggle('active', !!a && (b.dataset.cmd === a || !!FLYOUTS[b.dataset.cmd ?? '']?.includes(a))));
 }
 
 

@@ -19,6 +19,9 @@ import { plotDialog, shortcutDialog, PRINTER_PDF, type SavedPlot } from './dialo
 import { sheetListDialog, runSheets, type Sheet } from './plotui';
 import { registerClipboardCommands } from './clipboard';
 import { registerMoreCommands } from './commands2';
+import { registerDrawCommands } from './draw';
+import { registerEditCommands } from './edit';
+import { registerNoteCommands, editNote } from './notes';
 import { registerAdvancedCommands } from './commands3';
 import { registerSolidCommands, setup3d, refresh3d } from './solid3d';
 import { registerMechanicalCommands } from './mechanical';
@@ -101,9 +104,27 @@ function dialog(title: string, body: string, buttons: string[], input?: string):
       btn.onclick = () => { back.remove(); resolve({ btn: i, value: inp?.value ?? '' }); canvas.focus(); };
       row.appendChild(btn);
     });
+    const cancel = buttons.length === 1 ? 0 : buttons.indexOf('취소');
+    // The canvas may take the focus back just after a typed command, so the keys are caught
+    // here: otherwise Enter and Esc would go to the drawing behind the question.
+    const onKey = (ev: KeyboardEvent) => {
+      if (!back.isConnected) { window.removeEventListener('keydown', onKey, true); return; }
+      if ([...document.querySelectorAll('.dlg-back')].pop() !== back || ev.isComposing) return;
+      if (ev.key === 'Escape') {
+        ev.preventDefault(); ev.stopPropagation();
+        if (cancel >= 0) (row.children[cancel] as HTMLButtonElement).click();
+      } else if (!back.contains(document.activeElement)) {
+        ev.preventDefault(); ev.stopPropagation();
+        first.focus();
+        if (ev.key === 'Enter' && !ev.repeat) first.click(); // not the held-down Enter that ended the command
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
     back.appendChild(box);
     document.body.appendChild(back);
-    (inp ?? row.querySelector('button'))!.focus();
+    const first = inp ?? row.querySelector('button')!;
+    first.focus();
+    setTimeout(() => { if (back.isConnected && !back.contains(document.activeElement)) first.focus(); });
   });
 }
 
@@ -787,8 +808,9 @@ setFindHelp(showHelp);
 setHelpRunner(name => { const def = findCommand(name); if (def) startCommand(def); });
 
 cmdInput.addEventListener('keydown', ev => {
+  if (/^F\d+$/.test(ev.key)) return; // function keys (help, snap, ortho …) work here too
   if (ev.key === 'Enter') { ev.preventDefault(); submitCmdLine(); }
-  else if (ev.key === ' ' && !(ed.busy && /^(문자 입력|도면층 이름|블록 이름|새 도면층)/.test($('#prompt').textContent || ''))) { ev.preventDefault(); submitCmdLine(); }
+  else if (ev.key === ' ' && !ed.wantsText && !(ed.busy && /^(도면층 이름|블록 이름|새 도면층)/.test($('#prompt').textContent || ''))) { ev.preventDefault(); submitCmdLine(); }
   else if (ev.key === 'Escape') { cmdInput.value = ''; ed.escape(); }
   ev.stopPropagation();
 });
@@ -815,7 +837,8 @@ window.addEventListener('keydown', ev => {
     case 'F10': ev.preventDefault(); toggle('polar'); return;
     case 'F11': ev.preventDefault(); toggle('otrack'); return;
     case 'Escape': cmdInput.value = ''; ed.escape(); return;
-    case 'Enter': case ' ': ev.preventDefault(); submitCmdLine(); return;
+    case ' ': if (ed.wantsText) { cmdInput.focus(); return; } // falls through: Space = Enter
+    case 'Enter': ev.preventDefault(); submitCmdLine(); return;
   }
   if (ev.key.length === 1 && ev.target !== cmdInput) { cmdInput.focus(); }
 });
@@ -1086,6 +1109,9 @@ canvas.addEventListener('dblclick', async ev => {
   const wp = ed.view.toWorld(ev.clientX - r.left, ev.clientY - r.top);
   // a text: edit it right where it is (AutoCAD in-place editor)
   const hit = ed.pick(wp);
+  // multi-line text or leader: its own editor
+  ed.cancelWindow();
+  if (hit && await editNote(ed, hit)) { ed.ov.selection.clear(); ed.onChange(); ed.redraw(); return; }
   if (hit?.type === 'text' && hit.role !== 'attdef') { ed.cancelWindow(); ed.ov.selection.clear(); ed.onChange(); await editTextInPlace(ed, canvas, hit); return; }
   const e = insertAt(ed, wp);
   if (e && (e.attrs || ed.d.blocks.get(e.name)?.attdefs?.length)) { ed.ov.selection.clear(); await editAttributes(ed, e); }
@@ -1264,6 +1290,9 @@ $('#verstatus').textContent = `EZCAD v${VERSION}${isTauri ? '' : ' (웹 미리�
 applyLayout();
 registerClipboardCommands();
 registerMoreCommands();
+registerDrawCommands();
+registerEditCommands();
+registerNoteCommands();
 registerAdvancedCommands();
 registerSolidCommands();
 registerMechanicalCommands();
