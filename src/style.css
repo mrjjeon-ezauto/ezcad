@@ -359,3 +359,24 @@ body.rib-hidden #ribbon { height: 0; padding: 0; border: 0; overflow: hidden; }
 .li-lt, .lt-pv { flex: none; display: inline-flex; color: #cfd8e2; }
 .lt-desc { color: #8b96a3; margin-left: 6px; }
 body.rib-compact .rsel { margin: 0 2px; }
+/* hatch pattern picker */
+.hatchgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; max-height: 46vh; overflow: auto; padding: 2px; }
+.dlg .hatchgrid button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px; background: #232a32; border: 1px solid #3a4652; color: #d6dde5; }
+.dlg .hatchgrid button:hover { background: #2e3843; }
+.dlg .hatchgrid button.on { border-color: #4da3ff; background: #2a3f58; box-shadow: 0 0 0 1px #4da3ff; }
+.hatchgrid svg, .hatchpv svg { background: #1a1f25; border-radius: 2px; }
+.hatchgrid b { font-size: 11.5px; } .hatchgrid span { font-size: 10.5px; color: #9fb0c0; white-space: nowrap; }
+.hatchopts { display: grid; grid-template-columns: 1fr 1fr 190px; gap: 12px; align-items: end; margin-top: 12px; }
+.hatchopts label { color: #c4ced8; font-size: 12px; }
+.hatchpv { height: 64px; }
+/* drawing-method menus of ribbon buttons */
+.rfly { font-style: normal; font-size: 10px; line-height: 1; color: #9aa5b1; border-radius: 3px; padding: 2px 4px; }
+.rbtn .rfly:hover { background: #4a5868; color: #fff; }
+.rbtn.big { position: relative; }
+.rbtn.big .rfly { padding: 1px 12px 2px; margin-top: -1px; }
+.rbtn.small .rfly { margin-left: -3px; }
+.rpopup.fly .rbtn.small { height: 34px; padding-right: 12px; }
+.rpopup.fly .rbtn.small svg { width: 28px; height: 28px; }
+.rpopup.fly .rbtn.small span { font-size: 12.5px; }
+body.rib-compact .rbtn .rfly { display: none; }
+.mtextarea { width: 100%; background: #1f252c; color: #d6dde5; border: 1px solid #4a5868; font: 14px/1.6 inherit; padding: 6px; resize: vertical; }

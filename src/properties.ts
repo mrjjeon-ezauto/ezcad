@@ -313,7 +313,7 @@ export async function gripEdit(ed: Editor, grip: Pt) {
       const M = mat(p);
       return sel.map(e => { const c = JSON.parse(JSON.stringify(e)) as Entity; transformEnt(c, M); c.id = -1; return c; });
     };
-    const r = await ed.getPoint(`** ${MODE_KO[mode]}${copy ? ' (복사)' : ''} ** 점 지정 (Enter = 다음 모드)`, base, result, ['기준점(B)', '복사(C)', '종료(X)']);
+    const r = await ed.getPoint(`** ${MODE_KO[mode]}${copy ? ' (복사)' : ''} ** 점 지정 (Enter = 다음 모드)`, base, result, ['기준점(B)', '복사(C)', '종료(X)'], { numeric: mode === 'rotate' || mode === 'scale' });
     if (r === null) { m = (m + 1) % modes.length; continue; }
     if (typeof r === 'string') {
       const k = r.toUpperCase();

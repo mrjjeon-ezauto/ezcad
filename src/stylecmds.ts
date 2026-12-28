@@ -5,6 +5,7 @@ import { modal, fieldsDialog } from './dialogs';
 const askName = async (title: string, value: string) => (await fieldsDialog(title, [{ tag: 'NAME', prompt: '이름', value }]))?.NAME?.trim();
 import { LINETYPES, LT_NAMES, FONTS, DEFAULT_DIMSTYLE, type DimStyle, type TextStyle } from './styles';
 import type { Editor } from './editor';
+import { refreshLeaders } from './notes';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
@@ -179,6 +180,7 @@ function dimStyleDialog(ed: Editor, refresh: () => void) {
       if (v >= 0 && !(k === 'scale' && v === 0)) s[k] = k === 'dec' ? Math.min(8, Math.round(v)) : v;
     }
     s.post = q<HTMLInputElement>('post').value;
+    refreshLeaders(d);
     ed.modified(); ed.redraw();
   };
   box.querySelectorAll<HTMLInputElement>('.form input').forEach(el => { el.onchange = save; });
@@ -223,7 +225,8 @@ export function registerStyleCommands(refresh: () => void) {
     if (!s) return;
     const v = await ed.getNumber(`치수 전체 축척 (${s.name})`, s.scale);
     if (!v || v <= 0) return;
-    ed.d.checkpoint(); s.scale = v; ed.modified(); ed.redraw();
+    ed.d.checkpoint(); s.scale = v; refreshLeaders(ed.d); ed.modified(); ed.redraw();
+    ed.log(`치수와 지시선의 문자 높이: ${s.txt * s.scale}`);
   };
   registerCommand({ name: 'LINETYPE', ko: '선종류 관리자', fn: LINETYPE, aliases: ['LT', 'LTYPE', 'DDLTYPE'] });
   registerCommand({ name: 'LTSCALE', ko: '선종류 축척', fn: LTSCALE, aliases: ['LTS'] });

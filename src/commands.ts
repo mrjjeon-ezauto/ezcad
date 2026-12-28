@@ -2,10 +2,10 @@
 import { Editor, Cancel } from './editor';
 import { takeAttdefs } from './xref';
 import { editAttributes } from './elecmds';
-import { BYLAYER, cloneEnt, type InsertEnt, type Entity, type Pt, type LineEnt, type ArcEnt, type CircleEnt, type PolyEnt, type DimEnt } from './model';
+import { BYLAYER, cloneEnt, type InsertEnt, type Entity, type Pt, type LineEnt, type ArcEnt, type PolyEnt, type DimEnt } from './model';
 import {
-  dist, angleOf, polar, sub, add, mul, dot, len, cross, normAng, TAU, matTranslate, matRotate, matScale, matMirror,
-  transformEnt, type Mat, entIntersections, rayHits, lineLine, arcSweep, insertMatrix, pt, fmtNum, mid,
+  dist, angleOf, polar, sub, add, mul, dot, len, normAng, matTranslate, matRotate, matScale, matMirror,
+  transformEnt, type Mat, entIntersections, rayHits, arcSweep, insertMatrix, pt, fmtNum, mid,
 } from './geom';
 import { attrTextEnts } from './electrical';
 
@@ -100,82 +100,6 @@ const PLINE: Cmd = async ed => {
   ed.modified();
 };
 
-const CIRCLE: Cmd = async ed => {
-  const c = await ed.getPoint('원의 중심점 지정', undefined, undefined, ['2P']);
-  if (!c) return;
-  if (typeof c === 'string') {
-    const a = await ed.getPoint('지름의 첫 번째 끝점');
-    if (!a || typeof a === 'string') return;
-    const b = await ed.getPoint('지름의 두 번째 끝점', a, p => [ghost({ type: 'circle', c: mid(a, p), r: dist(a, p) / 2 } as Partial<CircleEnt> & { type: 'circle' })]);
-    if (!b || typeof b === 'string') return;
-    ed.d.checkpoint();
-    ed.d.add<CircleEnt>({ type: 'circle', ...base(ed), c: mid(a, b), r: dist(a, b) / 2 });
-    ed.modified();
-    return;
-  }
-  let useDia = false;
-  for (;;) {
-    const r = await ed.getPoint(useDia ? '지름 지정' : '반지름 지정', c,
-      p => [ghost({ type: 'circle', c, r: dist(c, p) / (useDia ? 2 : 1) } as Partial<CircleEnt> & { type: 'circle' })], useDia ? [] : ['지름(D)']);
-    if (r === null) return;
-    if (typeof r === 'string') {
-      if (r.toUpperCase().startsWith('D') || r.startsWith('지름')) { useDia = true; continue; }
-      const v = parseFloat(r);
-      if (isNaN(v)) continue;
-      ed.d.checkpoint();
-      ed.d.add<CircleEnt>({ type: 'circle', ...base(ed), c, r: useDia ? v / 2 : v });
-      ed.modified();
-      return;
-    }
-    ed.d.checkpoint();
-    ed.d.add<CircleEnt>({ type: 'circle', ...base(ed), c, r: dist(c, r) / (useDia ? 2 : 1) });
-    ed.modified();
-    return;
-  }
-};
-
-/** Arc through 3 points. */
-function arc3(a: Pt, b: Pt, c: Pt): { c: Pt; r: number; a1: number; a2: number } | null {
-  const d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
-  if (Math.abs(d) < 1e-12) return null;
-  const ux = ((a.x ** 2 + a.y ** 2) * (b.y - c.y) + (b.x ** 2 + b.y ** 2) * (c.y - a.y) + (c.x ** 2 + c.y ** 2) * (a.y - b.y)) / d;
-  const uy = ((a.x ** 2 + a.y ** 2) * (c.x - b.x) + (b.x ** 2 + b.y ** 2) * (a.x - c.x) + (c.x ** 2 + c.y ** 2) * (b.x - a.x)) / d;
-  const cen = pt(ux, uy);
-  const r = dist(cen, a);
-  let a1 = angleOf(cen, a), a2 = angleOf(cen, c);
-  const ccw = cross(sub(b, a), sub(c, b)) > 0;
-  if (!ccw) [a1, a2] = [a2, a1];
-  return { c: cen, r, a1, a2 };
-}
-
-const ARC: Cmd = async ed => {
-  const r0 = await ed.getPoint('호의 시작점 지정', undefined, undefined, ['중심(C)']);
-  if (!r0) return;
-  if (typeof r0 === 'string') {
-    const c = await ed.getPoint('호의 중심점 지정');
-    if (!c || typeof c === 'string') return;
-    const s = await ed.getPoint('호의 시작점 지정', c);
-    if (!s || typeof s === 'string') return;
-    const rad = dist(c, s), a1 = angleOf(c, s);
-    const e = await ed.getPoint('호의 끝점 지정 (반시계 방향)', c, p => [ghost({ type: 'arc', c, r: rad, a1, a2: angleOf(c, p) } as Partial<ArcEnt> & { type: 'arc' })]);
-    if (!e || typeof e === 'string') return;
-    ed.d.checkpoint();
-    ed.d.add<ArcEnt>({ type: 'arc', ...base(ed), c, r: rad, a1, a2: angleOf(c, e) });
-    ed.modified();
-    return;
-  }
-  const a = r0;
-  const b = await ed.getPoint('호의 두 번째 점 지정', a);
-  if (!b || typeof b === 'string') return;
-  const c = await ed.getPoint('호의 끝점 지정', b, p => { const g = arc3(a, b, p); return g ? [ghost({ type: 'arc', ...g } as Partial<ArcEnt> & { type: 'arc' })] : []; });
-  if (!c || typeof c === 'string') return;
-  const g = arc3(a, b, c);
-  if (!g) { ed.log('세 점이 일직선입니다.'); return; }
-  ed.d.checkpoint();
-  ed.d.add<ArcEnt>({ type: 'arc', ...base(ed), ...g });
-  ed.modified();
-};
-
 const rectPts = (a: Pt, b: Pt) => [a, pt(b.x, a.y), b, pt(a.x, b.y)];
 
 const RECTANG: Cmd = async ed => {
@@ -189,22 +113,6 @@ const RECTANG: Cmd = async ed => {
   ed.modified();
 };
 
-const POLYGON: Cmd = async ed => {
-  const n = await ed.getNumber('면의 수 입력', 6);
-  if (!n || n < 3) return;
-  const c = await ed.getPoint('다각형의 중심 지정');
-  if (!c || typeof c === 'string') return;
-  const mk = (p: Pt) => {
-    const r = dist(c, p), a0 = angleOf(c, p);
-    return Array.from({ length: n }, (_, i) => polar(c, r, a0 + (i * TAU) / n));
-  };
-  const p = await ed.getPoint('원에 내접하는 꼭짓점 지정', c, q => [ghost({ type: 'poly', pts: mk(q), bulges: new Array(n).fill(0), closed: true } as Partial<PolyEnt> & { type: 'poly' })]);
-  if (!p || typeof p === 'string') return;
-  ed.d.checkpoint();
-  ed.d.add<PolyEnt>({ type: 'poly', ...base(ed), pts: mk(p), bulges: new Array(n).fill(0), closed: true });
-  ed.modified();
-};
-
 const TEXT: Cmd = async ed => {
   const p = await ed.getPoint('문자의 시작점 지정');
   if (!p || typeof p === 'string') return;
@@ -215,7 +123,7 @@ const TEXT: Cmd = async ed => {
   const rot = await ed.getNumber('회전 각도 지정', 0);
   let y = 0;
   for (;;) {
-    const t = await ed.getString('문자 입력 (빈 줄 Enter로 끝)');
+    const t = await ed.getString('문자 입력 (빈 줄 Enter로 끝)', undefined, true);
     if (!t) break;
     ed.d.checkpoint();
     const at = polar(p, y, ((rot ?? 0) * Math.PI) / 180 - Math.PI / 2);
@@ -260,6 +168,29 @@ function dimCmd(kind: 'linear' | 'aligned'): Cmd {
 }
 
 // ---------------- modify ----------------
+/** Is the answer the keyword with this letter / Korean word? */
+export const isKw = (r: string, letter: string, ko: string) => { const u = r.trim().toUpperCase(); return u === letter || (u.length > 0 && r.trim().startsWith(ko)); };
+
+/** Scale factor typed as a number or a ratio such as 1/50 or 1:2; null when it is neither or not positive. */
+export function parseFactor(s: string): number | null {
+  const m = s.trim().match(/^([\d.]+)(?:\s*[/:]\s*([\d.]+))?$/);
+  if (!m) return null;
+  const f = Number(m[1]) / (m[2] === undefined ? 1 : Number(m[2]));
+  return isFinite(f) && f > 0 ? f : null;
+}
+
+/** A number typed directly, or measured from two picked points. */
+export async function askValue(ed: Editor, prompt: string, def: number, measure: (a: Pt, b: Pt) => number): Promise<number | null> {
+  for (;;) {
+    const r = await ed.getPoint(`${prompt} <${fmtNum(def, 4)}>`, undefined, undefined, undefined, { numeric: true });
+    if (r === null) return def;
+    if (typeof r === 'string') { const v = Number(r); if (isFinite(v)) return v; ed.log('숫자를 입력하세요.'); continue; }
+    const q = await ed.getPoint('두 번째 점 지정', r);
+    if (!q || typeof q === 'string') return null;
+    return measure(r, q);
+  }
+}
+
 const ERASE: Cmd = async ed => {
   const s = await ed.getSelection();
   if (!s.size) return;
@@ -305,96 +236,54 @@ function transformCmd(kind: 'move' | 'copy' | 'rotate' | 'scale' | 'mirror'): Cm
       ed.ov.selection.clear();
       return;
     }
-    if (kind === 'rotate') {
-      const r = await ed.getPoint('회전 각도 지정', bp, p => previewWith(matRotate(angleOf(bp, p), bp)));
-      if (r === null) return;
-      const a = typeof r === 'string' ? (parseFloat(r) * Math.PI) / 180 : angleOf(bp, r);
-      if (isNaN(a)) return;
+    let copy = false;
+    const finish = (m: Mat) => {
       ed.d.checkpoint();
-      for (const e of ents) transformEnt(e, matRotate(a, bp));
+      for (const e of ents) { const t = copy ? cloneEnt(ed.d, e) : e; transformEnt(t, m); if (copy) ed.d.ents.push(t); }
       ed.ov.selection.clear();
       ed.modified();
-      return;
+    };
+    if (kind === 'rotate') {
+      let ref = 0; // reference angle (R): the picked/typed new angle is measured from it
+      for (;;) {
+        const r = await ed.getPoint(ref ? '새 각도 지정' : `회전 각도 지정${copy ? ' (복사)' : ''} (반시계 방향 +)`, bp, p => previewWith(matRotate(angleOf(bp, p) - ref, bp)),
+          ['복사(C)', '참조(R)'], { numeric: true, tip: p => `회전 ${fmtNum((normAng(angleOf(bp, p) - ref) * 180) / Math.PI, 2)}°` });
+        if (r === null) return;
+        if (typeof r !== 'string') { finish(matRotate(angleOf(bp, r) - ref, bp)); return; }
+        const a = Number(r);
+        if (r.trim() && isFinite(a)) { finish(matRotate((a * Math.PI) / 180 - ref, bp)); return; }
+        if (isKw(r, 'C', '복사')) { copy = true; continue; }
+        if (isKw(r, 'R', '참조')) {
+          const v = await askValue(ed, '참조 각도 지정 (숫자 또는 두 점)', 0, (p, q) => (angleOf(p, q) * 180) / Math.PI);
+          if (v === null) return;
+          ref = (v * Math.PI) / 180;
+          continue;
+        }
+        ed.log('각도를 숫자로 입력하세요. (예: 90, -45)');
+      }
     }
-    // scale
-    const r = await ed.getPoint('축척 비율 지정', bp, p => { const f = dist(bp, p) / ed.view.px(100); return f > 1e-9 ? previewWith(matScale(f, f, bp)) : []; });
-    if (r === null) return;
-    const f = typeof r === 'string' ? parseFloat(r) : dist(bp, r) / ed.view.px(100);
-    if (!(f > 0)) return;
-    ed.d.checkpoint();
-    for (const e of ents) transformEnt(e, matScale(f, f, bp));
-    ed.ov.selection.clear();
-    ed.modified();
+    // scale: a typed number is the factor; with the mouse, 100 screen px from the base point = 1x, in 0.05 steps
+    const drag = (p: Pt) => Math.max(0.05, Math.round((dist(bp, p) / ed.view.px(100)) * 20) / 20);
+    for (;;) {
+      const r = await ed.getPoint(`축척 비율 지정${copy ? ' (복사)' : ''} (2 = 두 배, 0.5 = 절반)`, bp, p => previewWith(matScale(drag(p), drag(p), bp)),
+        ['복사(C)', '참조(R)'], { numeric: true, tip: p => `축척 ${fmtNum(drag(p), 2)} 배` });
+      if (r === null) return;
+      if (typeof r !== 'string') { const f = drag(r); finish(matScale(f, f, bp)); return; }
+      const f = parseFactor(r);
+      if (f !== null) { finish(matScale(f, f, bp)); return; }
+      if (isKw(r, 'C', '복사')) { copy = true; continue; }
+      if (isKw(r, 'R', '참조')) {
+        const a = await askValue(ed, '참조 길이 (현재 길이, 숫자 또는 두 점)', 1, dist);
+        if (a === null) return;
+        const b = await askValue(ed, '새 길이 (숫자 또는 두 점)', a, dist);
+        if (b === null) return;
+        if (a > 0 && b > 0) { finish(matScale(b / a, b / a, bp)); return; }
+        ed.log('길이는 0보다 커야 합니다.');
+        continue;
+      }
+      ed.log('0보다 큰 숫자를 입력하세요. (예: 2, 0.5, 1/50)');
+    }
   };
-}
-
-let offsetDist = 10;
-const OFFSET: Cmd = async ed => {
-  const r = await ed.getNumber('간격띄우기 거리 지정', offsetDist);
-  if (!r) return;
-  offsetDist = r;
-  for (;;) {
-    const e = await ed.pickEntity('간격띄우기할 객체 선택 (Enter로 끝)');
-    if (!e || typeof e === 'string') return;
-    const side = await ed.getPoint('간격띄울 쪽의 점 지정');
-    if (!side || typeof side === 'string') return;
-    const o = offsetEnt(e, r, side);
-    if (!o) { ed.log('이 객체는 간격띄우기를 지원하지 않습니다.'); continue; }
-    ed.d.checkpoint();
-    o.id = ed.d.newId();
-    ed.d.ents.push(o);
-    ed.modified();
-  }
-};
-
-function offsetEnt(e: Entity, d: number, side: Pt): Entity | null {
-  const c = JSON.parse(JSON.stringify(e)) as Entity;
-  switch (c.type) {
-    case 'line': {
-      const u = sub(c.p2, c.p1), l = len(u);
-      const n = pt(-u.y / l, u.x / l);
-      const s = dot(sub(side, c.p1), n) > 0 ? 1 : -1;
-      c.p1 = add(c.p1, mul(n, d * s)); c.p2 = add(c.p2, mul(n, d * s));
-      return c;
-    }
-    case 'circle': case 'arc': {
-      const out = dist(side, c.c) > c.r;
-      const nr = c.r + (out ? d : -d);
-      if (nr <= 0) return null;
-      c.r = nr; return c;
-    }
-    case 'poly': {
-      if (c.bulges.some(b => Math.abs(b) > 1e-9)) return null;
-      const n = c.pts.length;
-      const segs: [Pt, Pt][] = [];
-      // side via signed area & cross of nearest segment
-      let best = 0, bd = Infinity;
-      const cnt = c.closed ? n : n - 1;
-      for (let i = 0; i < cnt; i++) {
-        const a = c.pts[i], b = c.pts[(i + 1) % n];
-        const dd = dist(side, mid(a, b));
-        if (dd < bd) { bd = dd; best = i; }
-      }
-      const a0 = c.pts[best], b0 = c.pts[(best + 1) % n];
-      const s = cross(sub(b0, a0), sub(side, a0)) > 0 ? 1 : -1;
-      for (let i = 0; i < cnt; i++) {
-        const a = c.pts[i], b = c.pts[(i + 1) % n];
-        const u = sub(b, a), l = len(u);
-        const nn = pt(-u.y / l * d * s, u.x / l * d * s);
-        segs.push([add(a, nn), add(b, nn)]);
-      }
-      const pts: Pt[] = [];
-      for (let i = 0; i < n; i++) {
-        if (!c.closed && i === 0) { pts.push(segs[0][0]); continue; }
-        if (!c.closed && i === n - 1) { pts.push(segs[cnt - 1][1]); continue; }
-        const prev = segs[(i - 1 + cnt) % cnt], cur = segs[i % cnt];
-        pts.push(lineLine(prev[0], prev[1], cur[0], cur[1]) ?? cur[0]);
-      }
-      c.pts = pts;
-      return c;
-    }
-  }
-  return null;
 }
 
 /** Quick TRIM: cutting edges are all other visible objects. */
@@ -479,47 +368,6 @@ const EXTEND: Cmd = async ed => {
     if (fromEnd) e.p2 = np; else e.p1 = np;
     ed.modified();
   }
-};
-
-let filletR = 0;
-const FILLET: Cmd = async ed => {
-  let e1: Entity | string | null;
-  for (;;) {
-    e1 = await ed.pickEntity(`첫 번째 선 선택 (현재 반지름=${filletR})`, ['반지름(R)']);
-    if (typeof e1 === 'string') {
-      const r = await ed.getNumber('모깎기 반지름 지정', filletR);
-      if (r !== null) filletR = r;
-      continue;
-    }
-    break;
-  }
-  if (!e1) return;
-  const p1 = ed.lastPick;
-  const e2 = await ed.pickEntity('두 번째 선 선택');
-  if (!e2 || typeof e2 === 'string') return;
-  const p2 = ed.lastPick;
-  if (e1.type !== 'line' || e2.type !== 'line') { ed.log('현재는 선(LINE)끼리만 모깎기할 수 있습니다.'); return; }
-  const X = lineLine(e1.p1, e1.p2, e2.p1, e2.p2);
-  if (!X) { ed.log('평행한 선입니다.'); return; }
-  // keep side of each line where it was picked
-  const keep1 = dot(sub(p1, X), sub(e1.p2, e1.p1)) > 0 ? (dot(sub(e1.p2, X), sub(e1.p2, e1.p1)) > 0 ? e1.p2 : e1.p1) : (dot(sub(e1.p1, X), sub(e1.p2, e1.p1)) < 0 ? e1.p1 : e1.p2);
-  const keep2 = dot(sub(p2, X), sub(e2.p2, e2.p1)) > 0 ? (dot(sub(e2.p2, X), sub(e2.p2, e2.p1)) > 0 ? e2.p2 : e2.p1) : (dot(sub(e2.p1, X), sub(e2.p2, e2.p1)) < 0 ? e2.p1 : e2.p2);
-  const u1 = mul(sub(keep1, X), 1 / dist(keep1, X)), u2 = mul(sub(keep2, X), 1 / dist(keep2, X));
-  ed.d.checkpoint();
-  if (filletR <= 0) {
-    e1.p1 = keep1; e1.p2 = X; e2.p1 = keep2; e2.p2 = X;
-  } else {
-    const half = Math.acos(Math.max(-1, Math.min(1, dot(u1, u2)))) / 2;
-    const t = filletR / Math.tan(half);
-    const T1 = add(X, mul(u1, t)), T2 = add(X, mul(u2, t));
-    const bis = mul(add(u1, u2), 1 / len(add(u1, u2)));
-    const C = add(X, mul(bis, filletR / Math.sin(half)));
-    e1.p1 = keep1; e1.p2 = T1; e2.p1 = keep2; e2.p2 = T2;
-    let a1 = angleOf(C, T1), a2 = angleOf(C, T2);
-    if (normAng(a2 - a1) > Math.PI) [a1, a2] = [a2, a1];
-    ed.d.add<ArcEnt>({ type: 'arc', layer: e1.layer, color: e1.color, c: C, r: filletR, a1, a2 });
-  }
-  ed.modified();
 };
 
 const EXPLODE: Cmd = async ed => {
@@ -678,16 +526,13 @@ const CHPROP: Cmd = async ed => {
 };
 
 // ---------------- registry ----------------
-export interface CmdDef { name: string; ko: string; fn: Cmd; aliases: string[]; /** only changes the view (zoom, pan, inquiry): no full redraw afterwards */ viewOnly?: boolean }
+export interface CmdDef { name: string; ko: string; fn: Cmd; aliases: string[]; /** only changes the view (zoom, pan, inquiry): no full redraw afterwards */ viewOnly?: boolean; /** see TRACKED */ tracked?: boolean }
 
 export const COMMANDS: CmdDef[] = [
   { name: 'LINE', ko: '선', fn: LINE, aliases: ['L'] },
   { name: 'PLINE', ko: '폴리선', fn: PLINE, aliases: ['PL'] },
-  { name: 'CIRCLE', ko: '원', fn: CIRCLE, aliases: ['C'] },
-  { name: 'ARC', ko: '호', fn: ARC, aliases: ['A'] },
   { name: 'RECTANG', ko: '직사각형', fn: RECTANG, aliases: ['REC', 'RECTANGLE'] },
-  { name: 'POLYGON', ko: '다각형', fn: POLYGON, aliases: ['POL'] },
-  { name: 'TEXT', ko: '문자', fn: TEXT, aliases: ['T', 'DT', 'DTEXT', 'MT', 'MTEXT'] },
+  { name: 'TEXT', ko: '문자', fn: TEXT, aliases: ['DT', 'DTEXT'] },
   { name: 'POINT', ko: '점', fn: POINT, aliases: ['PO'] },
   { name: 'DIMLINEAR', ko: '선형 치수', fn: dimCmd('linear'), aliases: ['DLI', 'DIM'] },
   { name: 'DIMALIGNED', ko: '정렬 치수', fn: dimCmd('aligned'), aliases: ['DAL'] },
@@ -697,10 +542,8 @@ export const COMMANDS: CmdDef[] = [
   { name: 'ROTATE', ko: '회전', fn: transformCmd('rotate'), aliases: ['RO'] },
   { name: 'SCALE', ko: '축척', fn: transformCmd('scale'), aliases: ['SC'] },
   { name: 'MIRROR', ko: '대칭', fn: transformCmd('mirror'), aliases: ['MI'] },
-  { name: 'OFFSET', ko: '간격띄우기', fn: OFFSET, aliases: ['O'] },
   { name: 'TRIM', ko: '자르기', fn: TRIM, aliases: ['TR'] },
   { name: 'EXTEND', ko: '연장', fn: EXTEND, aliases: ['EX'] },
-  { name: 'FILLET', ko: '모깎기', fn: FILLET, aliases: ['F'] },
   { name: 'EXPLODE', ko: '분해', fn: EXPLODE, aliases: ['X'] },
   { name: 'BLOCK', ko: '블록 만들기', fn: BLOCK, aliases: ['B'] },
   { name: 'INSERT', ko: '블록 삽입', fn: INSERT, aliases: ['I'] },
@@ -741,7 +584,8 @@ export async function runCommand(ed: Editor, def: CmdDef) {
   ed.log(`명령: ${def.name} (${def.ko})`);
   const d0 = ed.d;
   ed.bindSelection();
-  d0.beginEdit(TRACKED.has(def.name));
+  const isTracked = def.tracked ?? TRACKED.has(def.name);
+  d0.beginEdit(isTracked);
   try {
     await def.fn(ed);
   } catch (e) {
@@ -752,7 +596,7 @@ export async function runCommand(ed: Editor, def: CmdDef) {
     ed.ov.preview = [];
     ed.onPrompt('명령:');
     ed.onChange();
-    const tracked = TRACKED.has(def.name) && ed.d === d0;
+    const tracked = isTracked && ed.d === d0;
     d0.endEdit();
     if (def.viewOnly) ed.redrawView();
     else if (tracked) { d0.rev++; ed.redrawView(); } // only touched entities are redone

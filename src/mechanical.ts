@@ -55,7 +55,7 @@ async function place(ed: Editor, what: string, ents: E[], name: string, askRot =
   if (!p || typeof p === 'string') return false;
   let ang = 0;
   if (askRot) {
-    const r = await ed.ask({ prompt: '회전 각도 지정 <0>', base: p, preview: q => placed(ents, p, angleOf(p, q)), allowEnter: true });
+    const r = await ed.ask({ prompt: '회전 각도 지정 <0>', base: p, preview: q => placed(ents, p, angleOf(p, q)), allowEnter: true, numeric: true });
     if (r.kind === 'point') ang = angleOf(p, r.p);
     else if (r.kind === 'text') ang = ((parseFloat(r.text) || 0) * Math.PI) / 180;
   }
