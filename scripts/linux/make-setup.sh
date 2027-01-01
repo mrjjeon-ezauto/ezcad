@@ -15,7 +15,7 @@ cp /var/cache/apt/archives/*.deb "$w/pkgs/"
 (cd "$w/pkgs" && dpkg-scanpackages -m . > Packages)
 cp "$here/install.sh" "$w/"; echo "$ver" > "$w/VERSION"
 ls -la "$w/pkgs"
-tar -C "$w" -cJf "$w.tar.xz" install.sh VERSION pkgs
+tar -C "$w" -czf "$w.tar.gz" install.sh VERSION pkgs
 {
   cat <<'H'
 #!/bin/bash
@@ -25,11 +25,11 @@ trap 'rm -rf "$d"' EXIT
 chmod 755 "$d"
 echo "설치 파일을 푸는 중입니다..."
 n="$(grep -a -n -m1 '^__ARCHIVE__$' "$0" | cut -d: -f1)"
-tail -n +"$((n + 1))" "$0" | tar -xJ -C "$d" || { echo "설치 파일이 손상되었습니다. 다시 받아 주세요."; exit 1; }
+tail -n +"$((n + 1))" "$0" | tar -xz -C "$d" || { echo "설치 파일이 손상되었습니다. 다시 받아 주세요."; exit 1; }
 bash "$d/install.sh"
 exit $?
 __ARCHIVE__
 H
-  cat "$w.tar.xz"
+  cat "$w.tar.gz"
 } > "$out"
 chmod +x "$out"; ls -la "$out"
