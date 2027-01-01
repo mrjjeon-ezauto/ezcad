@@ -12,7 +12,7 @@ jobs:
         with: { node-version: 22, cache: npm }
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@v2
-        with: { workspaces: src-tauri -> target }
+        with: { workspaces: src-tauri -> target, cache-on-failure: true }
       - run: npm ci
       - run: npm test
       - run: npm run tauri build -- --bundles nsis

@@ -4,6 +4,7 @@ $exe=(Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe)[0].FullNam
 $key='HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy'; $val='VerifiedAndReputablePolicyState'
 function State($v){ New-Item $key -Force -EA SilentlyContinue | Out-Null; Set-ItemProperty $key $val $v -Type DWord; "state now $((Get-ItemProperty $key).$val)" }
 function Shot($n){ $b=[Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; $g=[Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0,0,0,0,$i.Size); $m=New-Object IO.MemoryStream; $i.Save($m,[Drawing.Imaging.ImageFormat]::Jpeg); "SHOT $n " + [Convert]::ToBase64String($m.ToArray()) }
+Add-Type 'using System;using System.Runtime.InteropServices;public class W{[DllImport("user32.dll")]public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);}'
 $A=[Windows.Automation.AutomationElement]; $T=[Windows.Automation.TreeScope]
 function Box($p,$sec=40){ for($i=0;$i -lt $sec*2;$i++){ Start-Sleep -m 500
   $c=New-Object Windows.Automation.PropertyCondition($A::ClassNameProperty,'#32770')
@@ -12,7 +13,7 @@ function Box($p,$sec=40){ for($i=0;$i -lt $sec*2;$i++){ Start-Sleep -m 500
     foreach($t in $b){ if($t.Current.Name -match '스마트'){ return $w } } }
   if($p.HasExited){ return $null } } }
 function Text($w){ foreach($t in $w.FindAll($T::Children,[Windows.Automation.Condition]::TrueCondition)){ "  [$($t.Current.AutomationId)] $($t.Current.Name)" } }
-function Press($w,$id){ $b=$w.FindFirst($T::Children,(New-Object Windows.Automation.PropertyCondition($A::AutomationIdProperty,"$id"))); $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); "pressed $id"; Start-Sleep 2 }
+function Press($w,$id){ $null=[W]::PostMessage([IntPtr]$w.Current.NativeWindowHandle,0x111,[IntPtr]$id,[IntPtr]0); "pressed $id"; Start-Sleep 2 }
 $app="$env:LOCALAPPDATA\EZCAD\ezcad.exe"
 function Done($p,$n){ $null=$p.WaitForExit(90000); "$n exited=$($p.HasExited) code=$($p.ExitCode) installed=$(Test-Path $app)" }
 "== 1: on, user says no"; State 1

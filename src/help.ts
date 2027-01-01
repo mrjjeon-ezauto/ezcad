@@ -14,7 +14,9 @@ const c = (s: string) => `<a class="hcmd" data-cmd="${s}">${s}</a>`;
 
 const TOPICS: Topic[] = [
   {
-    id: 'new', title: '새로운 기능 (v1.7.0)', html: `
+    id: 'new', title: '새로운 기능 (v1.7.1)', html: `
+    <ul><li><b>설치 · 업데이트 안내</b>: 설치할 때와 업데이트할 때마다 진행 순서를 알려 주고, 끝나면 확인 창이 나옵니다. <a class="htopic" data-id="update">자세히</a></li></ul>
+    <p><b>v1.7.0</b></p>
     <ul><li><b>그리는 방법을 그림으로 선택</b>: 원 · 호 · 타원 · 다각형 · 지시선 아이콘의 ▾ 를 누릅니다. <a class="htopic" data-id="draw">자세히</a></li>
     <li><b>해치 무늬 24가지</b>를 그림으로 보고 고릅니다 (${c('HATCH')}).</li>
     <li><b>회전 · 축척</b>: 입력한 각도와 비율이 그대로 적용됩니다. 복사(C)와 참조(R)도 됩니다 (${c('ROTATE')} ${c('SCALE')}).</li>
