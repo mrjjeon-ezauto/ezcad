@@ -61,7 +61,8 @@
         "languages": [
           "Korean",
           "English"
-        ]
+        ],
+        "installerHooks": "./windows/hooks.nsh"
       }
     },
     "macOS": {

@@ -36,8 +36,8 @@ import * as pdfjs from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
   saveBinary, listPrinters,
-  isTauri, isMobile, openFileDialog, readPath, saveDialog, writeDrawing, findOdaConverter, setWindowTitle, quitApp, checkForUpdate, openUrl, type DwgVersion,
-} from './platform';
+  isTauri, isMobile, openFileDialog, readPath, saveDialog, writeDrawing, findOdaConverter, setWindowTitle, quitApp, checkForUpdate, openUrl, type DwgVersion, isWindows, smartAppControl, openAppControlSettings } from './platform';
+import { updateGuide, doneMessage } from './updateguide';
 
 declare const __APP_VERSION__: string;
 export const VERSION = __APP_VERSION__;
@@ -1243,14 +1243,41 @@ window.addEventListener('beforeunload', ev => { stashDoc(); if (docs.some(x => x
 
 // ---------------- update check ----------------
 let lastUpdateCheck = 0;
+const SEEN_KEY = 'ezcad.seenversion';
+const NOTES_KEY = 'ezcad.updatenotes';
+
+/** First start of a version: say that the install or update worked and have the user confirm it. */
+async function confirmInstalled() {
+  let saved: { version?: string; notes?: string } = {};
+  try { saved = JSON.parse(localStorage.getItem(NOTES_KEY) ?? '{}') ?? {}; } catch { /* damaged entry: no notes */ }
+  const msg = doneMessage({
+    version: VERSION, previous: localStorage.getItem(SEEN_KEY), notes: saved.version === VERSION ? saved.notes ?? '' : '',
+    windows: isWindows, sac: await smartAppControl(),
+  });
+  if (!msg) return;
+  await dialog(msg.title, msg.body, ['확인']);
+  localStorage.setItem(SEEN_KEY, VERSION);
+  localStorage.removeItem(NOTES_KEY);
+}
+
 async function autoUpdate() {
   lastUpdateCheck = Date.now();
   try {
     const u = await checkForUpdate(VERSION);
     if (!u) return;
     ed.log(`새 버전 v${u.version} 이 있습니다.`);
-    const r = await dialog('업데이트', `새 버전 EZCAD v${u.version} 이 나왔습니다. (현재 v${VERSION})\n${u.notes}\n\n${isMobile ? "내려받은 뒤 안드로이드 설치 화면이 나오면 '업데이트'를 눌러 주세요. 지금 업데이트할까요?" : '지금 설치하고 다시 시작할까요?'}`, ['지금 업데이트', '나중에']);
-    if (r.btn !== 0) return;
+    for (;;) {
+      const sac = await smartAppControl();
+      const guide = updateGuide({ mobile: isMobile, windows: isWindows, sac });
+      const buttons = ['지금 업데이트', '나중에'];
+      if (sac === 1) buttons.push('Windows 보안 열기');
+      const r = await dialog('업데이트 안내', `새 버전 EZCAD v${u.version} 이 나왔습니다. (현재 v${VERSION})\n${u.notes}\n\n${guide}`, buttons);
+      if (r.btn === 0) break;
+      if (r.btn === 1) return;
+      await openAppControlSettings().catch(e => ed.log(`Windows 보안을 열지 못했습니다: ${String(e)}`));
+    }
+    // kept for the window shown after the new version has started
+    localStorage.setItem(NOTES_KEY, JSON.stringify({ version: u.version, notes: u.notes }));
     stashDoc();
     for (const doc of [...docs]) if (doc.dirty) { activate(doc); if (!(await save(false))) return; }
     if (u.canInstall && u.allowInstall && !(await u.canInstall())) {
@@ -1322,7 +1349,10 @@ ed.redraw();
 ed.log(`EZCAD v${VERSION} 시작. 명령을 입력하거나 위 아이콘을 누르세요. (예: L 선, C 원, TR 자르기, F1 도움말)`);
 canvas.focus();
 if (isTauri) {
-  setTimeout(autoUpdate, 1500);
+  setTimeout(async () => {
+    try { await confirmInstalled(); } catch (e) { console.warn('install check failed', e); }
+    await autoUpdate();
+  }, 1500);
   // a tablet app is rarely closed: also check when coming back to it after a while
   if (isMobile) document.addEventListener('visibilitychange', () => {
     if (!document.hidden && Date.now() - lastUpdateCheck > 6 * 3600e3 && !document.querySelector('.dlg-back')) void autoUpdate();
