@@ -2,7 +2,7 @@
 
 /** Smart App Control on Windows: 0 off, 1 on, 2 evaluation, null = not there. */
 export type SacState = number | null;
-export interface UpdateSteps { mobile: boolean; windows: boolean; sac: SacState }
+export interface UpdateSteps { mobile: boolean; windows: boolean; linux?: boolean; sac: SacState }
 
 export const SAC_HOWTO = "Windows 보안 > 앱 및 브라우저 컨트롤 > 스마트 앱 컨트롤 설정 > '끔'";
 
@@ -12,6 +12,7 @@ export function updateGuide(o: UpdateSteps): string {
     ? ['저장하지 않은 도면이 있으면 저장할지 묻습니다.', "내려받은 뒤 안드로이드 설치 화면이 나오면 '업데이트'를 누릅니다.", 'EZCAD를 다시 열면 업데이트 완료 창이 나옵니다.']
     : ['저장하지 않은 도면이 있으면 저장할지 묻습니다.', '내려받아 설치한 뒤 EZCAD가 자동으로 다시 열립니다.', '다시 열리면 업데이트 완료 창이 나옵니다.'];
   let t = '진행 순서\n' + steps.map((s, i) => `${i + 1}. ${s}`).join('\n');
+  if (o.linux) t += '\n\n설치할 때 이 컴퓨터의 암호를 묻는 창이 나오면 입력하세요.';
   if (o.windows) t += "\n\n'Windows의 PC 보호' 창이 나오면 '추가 정보' → '실행'을 누르세요.";
   if (o.windows && o.sac === 1) t += `\n\n주의: 스마트 앱 컨트롤이 켜져 있어 업데이트 후 EZCAD 실행이 차단될 수 있습니다.\n끄는 곳: ${SAC_HOWTO}\n끄면 모르는 프로그램을 막아 주는 보호가 모두 꺼지고, Windows 버전에 따라 다시 켜지 못할 수 있습니다.`;
   return t;

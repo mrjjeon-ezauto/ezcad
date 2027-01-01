@@ -19,3 +19,8 @@ test('after an update: shown once per version, with the notes', () => {
   assert.equal(doneMessage({ ...base, previous: null })!.title, '설치 완료');
   assert.match(doneMessage({ ...base, previous: null, sac: 1 })!.body, /켜짐/);
 });
+
+test('update guide: Linux mentions the password prompt', () => {
+  assert.match(updateGuide({ mobile: false, windows: false, linux: true, sac: null }), /암호/);
+  assert.doesNotMatch(updateGuide({ mobile: false, windows: true, sac: 0 }), /암호/);
+});

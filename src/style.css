@@ -1,5 +1,5 @@
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: #1b1f24; color: #d6dde5; font: 13px "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; overflow: hidden; user-select: none; }
+html, body { margin: 0; height: 100%; background: #1b1f24; color: #d6dde5; font: 13px "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", "Noto Sans CJK KR", system-ui, sans-serif; overflow: hidden; user-select: none; }
 #app { display: grid; grid-template-rows: 34px auto 0 28px 1fr var(--cmdh, 104px) 26px; height: 100vh; }
 
 #topbar { display: flex; align-items: center; gap: 12px; padding: 0 10px; background: #2b323b; border-bottom: 1px solid #3a434e; }
@@ -380,3 +380,7 @@ body.rib-compact .rsel { margin: 0 2px; }
 .rpopup.fly .rbtn.small span { font-size: 12.5px; }
 body.rib-compact .rbtn .rfly { display: none; }
 .mtextarea { width: 100%; background: #1f252c; color: #d6dde5; border: 1px solid #4a5868; font: 14px/1.6 inherit; padding: 6px; resize: vertical; }
+
+/* WebKitGTK draws drop-downs in the light system look and ignores our background, leaving pale text on white */
+.linux select:not([size]) { appearance: none; -webkit-appearance: none; padding-right: 20px; background-repeat: no-repeat; background-position: right 6px center;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='6'%3E%3Cpath d='M0 0h9L4.5 6z' fill='%23aab6c3'/%3E%3C/svg%3E"); }

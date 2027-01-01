@@ -36,7 +36,7 @@ import * as pdfjs from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
   saveBinary, listPrinters,
-  isTauri, isMobile, openFileDialog, readPath, saveDialog, writeDrawing, findOdaConverter, setWindowTitle, quitApp, checkForUpdate, openUrl, type DwgVersion, isWindows, smartAppControl, openAppControlSettings } from './platform';
+  isTauri, isMobile, isLinux, openFileDialog, readPath, saveDialog, writeDrawing, findOdaConverter, setWindowTitle, quitApp, checkForUpdate, openUrl, type DwgVersion, isWindows, smartAppControl, openAppControlSettings } from './platform';
 import { updateGuide, doneMessage } from './updateguide';
 
 declare const __APP_VERSION__: string;
@@ -589,7 +589,7 @@ registerCommand({
 });
 registerCommand({ name: 'SELECTALL', ko: '모두 선택', aliases: [], fn: async () => { for (const e of ed.d.ents) if (ed.d.isEditable(e)) ed.ov.selection.add(e.id); } });
 
-registerCommand({ name: 'ABOUT', ko: '정보', aliases: [], fn: async () => { await dialog('EZCAD', `EZCAD v${VERSION}\n윈도우·맥 공용 2D CAD`, ['확인']); } });
+registerCommand({ name: 'ABOUT', ko: '정보', aliases: [], fn: async () => { await dialog('EZCAD', `EZCAD v${VERSION}\n윈도우·맥·리눅스 공용 2D CAD`, ['확인']); } });
 
 // ---------------- ribbon ----------------
 function layerPanel(): HTMLElement {
@@ -808,6 +808,7 @@ setFindHelp(showHelp);
 setHelpRunner(name => { const def = findCommand(name); if (def) startCommand(def); });
 
 cmdInput.addEventListener('keydown', ev => {
+  if (ev.ctrlKey || ev.metaKey) return; // shortcuts such as Ctrl+S work while the cursor is in the command line
   if (/^F\d+$/.test(ev.key)) return; // function keys (help, snap, ortho …) work here too
   if (ev.key === 'Enter') { ev.preventDefault(); submitCmdLine(); }
   else if (ev.key === ' ' && !ed.wantsText && !(ed.busy && /^(도면층 이름|블록 이름|새 도면층)/.test($('#prompt').textContent || ''))) { ev.preventDefault(); submitCmdLine(); }
@@ -823,7 +824,7 @@ window.addEventListener('keydown', ev => {
   if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Tab') { ev.preventDefault(); cycleDoc(ev.shiftKey ? -1 : 1); return; }
   const ks = keyString(ev);
   // let the command line keep normal text copy/paste while typing
-  if (ev.target === cmdInput && cmdInput.value && /^Ctrl\+[CVXA]$/.test(ks ?? "")) return;
+  if (ev.target === cmdInput && cmdInput.value && /^Ctrl\+[CVXAZY]$/.test(ks ?? "")) return;
   if (ks && keyMap[ks] && !(ks === 'Delete' && (ed.busy || !ed.ov.selection.size))) {
     const def = findCommand(keyMap[ks]);
     if (def) { ev.preventDefault(); startCommand(def); return; }
@@ -1268,7 +1269,7 @@ async function autoUpdate() {
     ed.log(`새 버전 v${u.version} 이 있습니다.`);
     for (;;) {
       const sac = await smartAppControl();
-      const guide = updateGuide({ mobile: isMobile, windows: isWindows, sac });
+      const guide = updateGuide({ mobile: isMobile, windows: isWindows, linux: isLinux, sac });
       const buttons = ['지금 업데이트', '나중에'];
       if (sac === 1) buttons.push('Windows 보안 열기');
       const r = await dialog('업데이트 안내', `새 버전 EZCAD v${u.version} 이 나왔습니다. (현재 v${VERSION})\n${u.notes}\n\n${guide}`, buttons);
@@ -1301,7 +1302,7 @@ async function autoUpdate() {
       $('#verstatus').textContent = `업데이트 실패 (v${VERSION})`;
       if (isMobile) { await dialog('업데이트 실패', `업데이트에 실패했습니다.\n오류: ${msg}\n\n인터넷 연결을 확인하고 EZCAD 를 다시 열어 주세요.`, ['닫기']); return; }
       const mac = /Mac/i.test(navigator.platform || navigator.userAgent);
-      const file = mac ? `EZCAD_${u.version}_universal.dmg` : `EZCAD_${u.version}_x64-setup.exe`;
+      const file = mac ? `EZCAD_${u.version}_universal.dmg` : isLinux ? `EZCAD_${u.version}_linux-setup.run` : `EZCAD_${u.version}_x64-setup.exe`;
       const r2 = await dialog('업데이트 실패', `자동 설치에 실패했습니다.\n오류: ${msg}\n\n설치파일을 직접 받아 설치할 수 있습니다.`, ['설치파일 받기', '닫기']);
       if (r2.btn === 0) openUrl(`https://raw.githubusercontent.com/mrjjeon-ezauto/ezcad-releases/main/releases/v${u.version}/${file}`);
     }
@@ -1314,6 +1315,7 @@ async function autoUpdate() {
 // ---------------- start ----------------
 $('#ver').textContent = `v${VERSION}`;
 $('#verstatus').textContent = `EZCAD v${VERSION}${isTauri ? '' : ' (웹 미리보기)'}`;
+if (isLinux) document.documentElement.classList.add('linux');
 applyLayout();
 registerClipboardCommands();
 registerMoreCommands();

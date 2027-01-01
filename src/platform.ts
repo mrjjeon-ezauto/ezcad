@@ -1,7 +1,9 @@
-// Platform layer: Tauri desktop (Windows/macOS) or plain browser fallback.
+// Platform layer: Tauri desktop (Windows/macOS/Linux) or plain browser fallback.
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 /** Android / iOS app (Tauri mobile): no ODA converter, touch input, updates through the Android installer. */
 export const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad/i.test(navigator.userAgent);
+/** Linux desktop (WebKitGTK web view, GTK file dialogs). */
+export const isLinux = typeof navigator !== 'undefined' && !isMobile && /Linux/i.test(navigator.platform || navigator.userAgent);
 
 /** Is version a (X.Y.Z) newer than b? */
 export function isNewerVersion(a: string, b: string): boolean {
@@ -39,16 +41,22 @@ export async function readPath(path: string): Promise<Uint8Array> {
   return readFile(path);
 }
 
+/** The GTK save dialog returns the name as typed, without adding an extension. */
+export function withExt(path: string, ext: string, known = [ext]): string {
+  return known.some(e => path.toLowerCase().endsWith('.' + e)) ? path : `${path}.${ext}`;
+}
+
 export async function saveDialog(defaultName: string): Promise<string | null> {
   if (!isTauri) return defaultName;
   const { save } = await import('@tauri-apps/plugin-dialog');
-  return save({
+  const path = await save({
     defaultPath: defaultName,
     filters: [
       { name: 'AutoCAD 도면 (*.dwg)', extensions: ['dwg'] },
       { name: 'DXF (*.dxf)', extensions: ['dxf'] },
     ],
   });
+  return path && isLinux ? withExt(path, defaultName.split('.').pop()!, ['dwg', 'dxf']) : path;
 }
 
 export type DwgVersion = 'ACAD2018' | 'ACAD2013' | 'ACAD2010' | 'ACAD2007' | 'ACAD2004' | 'ACAD2000';
@@ -189,8 +197,9 @@ export async function saveBinary(defaultName: string, ext: string, label: string
   }
   const { save } = await import('@tauri-apps/plugin-dialog');
   const { writeFile } = await import('@tauri-apps/plugin-fs');
-  const path = await save({ defaultPath: defaultName, filters: [{ name: label, extensions: [ext] }] });
+  let path = await save({ defaultPath: defaultName, filters: [{ name: label, extensions: [ext] }] });
   if (!path) return null;
+  if (isLinux) path = withExt(path, ext);
   await writeFile(path, data);
   return path;
 }

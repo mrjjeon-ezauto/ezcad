@@ -20,10 +20,10 @@ export const BYBLOCK_LT = 'BYBLOCK';
 
 export interface TextStyle { name: string; font: string; height: number; width: number; oblique: number }
 export const FONTS: { id: string; label: string; css: string }[] = [
-  { id: '', label: '기본 (맑은 고딕 / 애플 SD 고딕)', css: '"Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif' },
-  { id: 'gulim', label: '굴림 계열', css: 'Gulim, "AppleGothic", "Noto Sans KR", sans-serif' },
-  { id: 'batang', label: '바탕 (명조)', css: 'Batang, "AppleMyungjo", "Noto Serif KR", serif' },
-  { id: 'mono', label: '고정폭 (romans 비슷)', css: '"D2Coding", Consolas, Menlo, monospace' },
+  { id: '', label: '기본 (맑은 고딕 / 애플 SD 고딕 / 노토)', css: '"Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", "Noto Sans CJK KR", sans-serif' },
+  { id: 'gulim', label: '굴림 계열', css: 'Gulim, "AppleGothic", "Noto Sans KR", NanumGothic, "Noto Sans CJK KR", sans-serif' },
+  { id: 'batang', label: '바탕 (명조)', css: 'Batang, "AppleMyungjo", "Noto Serif KR", "Noto Serif CJK KR", NanumMyeongjo, serif' },
+  { id: 'mono', label: '고정폭 (romans 비슷)', css: '"D2Coding", Consolas, Menlo, "DejaVu Sans Mono", monospace' },
   { id: 'arial', label: 'Arial', css: 'Arial, Helvetica, sans-serif' },
 ];
 export const fontCss = (id: string) => (FONTS.find(f => f.id === id) ?? FONTS[0]).css;

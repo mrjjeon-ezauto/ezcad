@@ -734,7 +734,7 @@ dependencies = [
 
 [[package]]
 name = "ezcad"
-version = "1.6.2"
+version = "1.7.1"
 dependencies = [
  "serde",
  "serde_json",
