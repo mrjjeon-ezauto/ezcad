@@ -116,6 +116,20 @@ export async function openUrl(url: string) {
   } else window.open(url, '_blank');
 }
 
+export const isWindows = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent);
+
+/** Smart App Control state (0 off, 1 on, 2 evaluation); null where it does not exist or can't be read. */
+export async function smartAppControl(): Promise<number | null> {
+  if (!isTauri || !isWindows) return null;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<number | null>('smart_app_control').catch(() => null);
+}
+
+export async function openAppControlSettings() {
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('open_app_control_settings');
+}
+
 export interface AppUpdate {
   version: string;
   notes: string;

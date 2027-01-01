@@ -64,7 +64,8 @@
         "languages": [
           "Korean",
           "English"
-        ]
+        ],
+        "installerHooks": "./windows/hooks.nsh"
       }
     },
     "macOS": {
@@ -75,6 +76,9 @@
     "linux": {
       "deb": {
         "section": "graphics",
+        "depends": [
+          "ca-certificates"
+        ],
         "recommends": [
           "fonts-noto-cjk",
           "cups-client",

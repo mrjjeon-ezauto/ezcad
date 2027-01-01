@@ -25,6 +25,7 @@ fcitx5 -d >/dev/null 2>&1; sleep 2
 ezcad "$HOME/시험 도면.dxf" > /shots/ezcad.log 2>&1 & app=$!
 for i in $(seq 30); do sleep 1; w="$(xdotool search --name '^EZCAD v.*시험 도면' | tail -1)" && [ -n "$w" ] && break; done
 [ -n "$w" ]; sleep 3
+xdotool windowactivate "$w"; sleep .5; xdotool key Return; sleep 1 # "설치 완료" window of the first start
 import -window root /shots/1-open.png
 # a web view that fails to draw leaves the window one plain colour: look for the white lines of the drawing
 white="$(convert /shots/1-open.png -crop 1000x500+200+220 -fuzz 15% -fill black +opaque white -fill white -opaque white -format '%[fx:int(mean*w*h)]' info:)"
