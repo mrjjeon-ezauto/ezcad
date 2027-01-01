@@ -174,6 +174,37 @@ fn open_url(url: String) -> Result<(), String> {
     r.map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// State of Windows' Smart App Control: 0 off, 1 on (blocks unsigned programs), 2 evaluation.
+/// None when it does not exist (older Windows, other systems). Read only.
+#[tauri::command]
+fn smart_app_control() -> Option<u32> {
+    #[cfg(target_os = "windows")]
+    {
+        let out = hidden(Command::new("reg").args([
+            "query", r"HKLM\SYSTEM\CurrentControlSet\Control\CI\Policy", "/v", "VerifiedAndReputablePolicyState",
+        ]))
+        .output()
+        .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let hex = text.split_whitespace().find_map(|w| w.strip_prefix("0x"))?;
+        return u32::from_str_radix(hex, 16).ok();
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
+/// Open Windows Security at "App & browser control", where the user can change Smart App Control.
+#[tauri::command]
+fn open_app_control_settings() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        return hidden(Command::new("cmd").args(["/C", "start", "", "windowsdefender://appbrowser"]))
+            .spawn().map(|_| ()).map_err(|e| e.to_string());
+    }
+    #[allow(unreachable_code)]
+    Err("Windows에서만 쓸 수 있습니다.".into())
+}
+
 /// Open a file with the system's default application (e.g. a PDF in Preview / Edge for printing).
 #[tauri::command]
 fn open_path(path: String) -> Result<(), String> {
@@ -329,6 +360,8 @@ pub fn run() {
             dxf_to_dwg,
             open_url,
             open_path,
+            smart_app_control,
+            open_app_control_settings,
             list_printers,
             print_pdf,
             quit_app
