@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=EZCAD
+Comment=2D CAD (DWG/DXF)
+Comment[ko]=2D 캐드 (DWG/DXF 도면)
+Keywords=cad;dwg;dxf;drawing;캐드;도면;
+Categories={{categories}}
+Exec={{exec}} %F
+Icon={{icon}}
+StartupWMClass={{exec}}
+Terminal=false
+MimeType=image/vnd.dwg;image/vnd.dxf;

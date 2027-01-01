@@ -1,4 +1,4 @@
-// Platform layer: Tauri desktop (Windows/macOS) or plain browser fallback.
+// Platform layer: Tauri desktop (Windows/macOS/Linux) or plain browser fallback.
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 /** Android / iOS app (Tauri mobile): no ODA converter, touch input, updates through the Android installer. */
 export const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad/i.test(navigator.userAgent);

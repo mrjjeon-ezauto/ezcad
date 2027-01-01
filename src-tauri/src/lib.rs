@@ -54,6 +54,12 @@ fn write_text_file(path: String, contents: String) -> Result<(), String> {
     std::fs::write(&path, contents).map_err(|e| format!("{}: {}", path, e))
 }
 
+#[cfg(target_os = "linux")]
+fn is_executable(p: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
 /// Locate the ODA File Converter executable (custom path first, then the usual install locations).
 fn locate_oda(custom: Option<String>) -> Option<PathBuf> {
     if let Some(c) = custom.filter(|c| !c.trim().is_empty()) {
@@ -102,6 +108,24 @@ fn locate_oda(custom: Option<String>) -> Option<PathBuf> {
             if std::path::Path::new(p).is_file() {
                 return Some(PathBuf::from(p));
             }
+        }
+        // the .deb may keep the program in a versioned folder; the AppImage lies wherever the user put it
+        let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_default();
+        let mut found: Vec<PathBuf> = vec![];
+        for dir in [PathBuf::from("/usr/bin"), PathBuf::from("/opt"), home.join("Applications"), home.join(".local/bin")] {
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            for p in rd.filter_map(|e| e.ok().map(|e| e.path())) {
+                if !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("ODAFileConverter")) {
+                    continue;
+                }
+                let inner = p.join("ODAFileConverter");
+                found.push(if inner.is_file() { inner } else { p });
+            }
+        }
+        found.retain(|p| is_executable(p));
+        found.sort(); // newest version last
+        if let Some(p) = found.pop() {
+            return Some(p);
         }
     }
     None
@@ -292,6 +316,11 @@ fn print_pdf(path: String, printer: String, copies: u32, media: String) -> Resul
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // WebKitGTK shows a blank window with NVIDIA's own driver unless this renderer is off.
+    #[cfg(target_os = "linux")]
+    if std::path::Path::new("/proc/driver/nvidia/version").exists() && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
     let initial: Vec<String> = std::env::args().skip(1).filter(|a| is_drawing(a)).collect();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

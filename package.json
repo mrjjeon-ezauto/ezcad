@@ -1,7 +1,7 @@
 {
   "name": "ezcad",
   "version": "1.7.0",
-  "description": "EZCAD - 윈도우/맥 공용 2D CAD",
+  "description": "EZCAD - 윈도우/맥/리눅스 공용 2D CAD",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

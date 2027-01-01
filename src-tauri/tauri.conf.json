@@ -29,7 +29,8 @@
     "targets": [
       "nsis",
       "dmg",
-      "app"
+      "app",
+      "deb"
     ],
     "createUpdaterArtifacts": false,
     "icon": [
@@ -45,14 +46,16 @@
           "dwg"
         ],
         "name": "AutoCAD Drawing",
-        "role": "Editor"
+        "role": "Editor",
+        "mimeType": "image/vnd.dwg"
       },
       {
         "ext": [
           "dxf"
         ],
         "name": "DXF Drawing",
-        "role": "Editor"
+        "role": "Editor",
+        "mimeType": "image/vnd.dxf"
       }
     ],
     "windows": {
@@ -66,6 +69,19 @@
     },
     "macOS": {
       "minimumSystemVersion": "10.15"
+    },
+    "category": "GraphicsAndDesign",
+    "shortDescription": "2D CAD (DWG/DXF)",
+    "linux": {
+      "deb": {
+        "section": "graphics",
+        "recommends": [
+          "fonts-noto-cjk",
+          "cups-client",
+          "pkexec"
+        ],
+        "desktopTemplate": "linux/ezcad.desktop"
+      }
     }
   },
   "plugins": {

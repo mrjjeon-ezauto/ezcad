@@ -1,5 +1,5 @@
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: #1b1f24; color: #d6dde5; font: 13px "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; overflow: hidden; user-select: none; }
+html, body { margin: 0; height: 100%; background: #1b1f24; color: #d6dde5; font: 13px "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", "Noto Sans CJK KR", system-ui, sans-serif; overflow: hidden; user-select: none; }
 #app { display: grid; grid-template-rows: 34px auto 0 28px 1fr var(--cmdh, 104px) 26px; height: 100vh; }
 
 #topbar { display: flex; align-items: center; gap: 12px; padding: 0 10px; background: #2b323b; border-bottom: 1px solid #3a434e; }
