@@ -108,6 +108,7 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
+          cache-on-failure: true
 
       - run: |
           A="sudo apt-get -q -o Acquire::Retries=3 -o Acquire::http::Timeout=20"

@@ -9,10 +9,13 @@ echo "--- packages changed (must only be additions)"
 diff <(echo "$before") <(dpkg-query -W -f='${Package}:${Architecture} ${Version}\n' | sort) | tee /tmp/changed || true
 if grep '^<' /tmp/changed; then echo 'an installed package was replaced'; exit 1; fi
 ls -la ~/Desktop; test -x ~/Desktop/EZCAD.desktop
-test "$(xdg-mime query default image/vnd.dwg)" = EZCAD.desktop
+same() { echo "$1: $2"; [ "$2" = "$3" ] || { echo "expected $3"; exit 1; }; }
+same "DWG opens with" "$(xdg-mime query default image/vnd.dwg)" EZCAD.desktop
 desktop-file-validate /usr/share/applications/EZCAD.desktop
-printf '0\nSECTION\n2\nENTITIES\n0\nCIRCLE\n8\n0\n10\n0\n20\n0\n40\n50\n0\nTEXT\n8\n0\n10\n-45\n20\n0\n40\n8\n1\n데비안 시험 도면\n0\nENDSEC\n0\nEOF\n' > "시험 도면.dxf"
-test "$(xdg-mime query filetype "시험 도면.dxf")" = image/vnd.dxf
+{ printf '0\nSECTION\n2\nENTITIES\n'
+  for i in 0 20 40 60 80 100; do printf '0\nLINE\n8\n0\n10\n%s\n20\n0\n11\n%s\n21\n100\n0\nLINE\n8\n0\n10\n0\n20\n%s\n11\n100\n21\n%s\n' $i $i $i $i; done
+  printf '0\nCIRCLE\n8\n0\n10\n50\n20\n50\n40\n35\n0\nTEXT\n8\n0\n10\n10\n20\n110\n40\n8\n1\n데비안 시험 도면\n0\nENDSEC\n0\nEOF\n'; } > "시험 도면.dxf"
+same "DXF file type" "$(gio info -a standard::content-type "시험 도면.dxf" | sed -n 's/.*content-type: //p')" image/vnd.dxf
 mkdir -p ~/.config/fcitx5
 printf '[Groups/0]\nName=Default\nDefault Layout=us\nDefaultIM=hangul\n[Groups/0/Items/0]\nName=keyboard-us\n[Groups/0/Items/1]\nName=hangul\n[GroupOrder]\n0=Default\n' > ~/.config/fcitx5/profile
 export DISPLAY=:7 GTK_IM_MODULE=fcitx XMODIFIERS=@im=fcitx
