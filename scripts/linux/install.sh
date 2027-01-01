@@ -24,8 +24,11 @@ echo "deb [trusted=yes] file:$here/pkgs ./" > "$work/sources.list"
 opt=(-o Dir::Etc::sourcelist="$work/sources.list" -o Dir::Etc::sourceparts=/dev/null -o Dir::Etc::preferencesparts=/dev/null
      -o Dir::State::lists="$work/lists" -o Dir::Cache="$work/cache" -o APT::Sandbox::User=root
      -o APT::Install-Recommends=false -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confold)
-"${root[@]}" env DEBIAN_FRONTEND=noninteractive apt-get "${opt[@]}" -q update || fail "설치 목록을 읽지 못했습니다."
-"${root[@]}" env DEBIAN_FRONTEND=noninteractive apt-get "${opt[@]}" -y -q --no-remove --reinstall install ezcad || fail "위의 오류를 확인해 주세요."
+apt_run() { "${root[@]}" env DEBIAN_FRONTEND=noninteractive apt-get "${opt[@]}" -y -q "$@" >> "$work/log" 2>&1 || { tail -n 25 "$work/log"; fail "위의 오류를 확인해 주세요."; }; }
+[ ${#root[@]} = 0 ] || sudo -v || fail "관리자 암호가 필요합니다."
+echo "설치하는 중입니다. 1~2분 걸립니다..."
+apt_run update
+apt_run --no-remove --reinstall install ezcad
 
 # Desktop shortcut and "open DWG/DXF with EZCAD" for the person who installs.
 if [ -n "$user" ] && [ "$user" != root ]; then
@@ -34,6 +37,7 @@ if [ -n "$user" ] && [ "$user" != root ]; then
   "${as[@]}" env HOME="$home" bash -s <<'U'
 app=/usr/share/applications/EZCAD.desktop
 desk="$(xdg-user-dir DESKTOP 2>/dev/null)"
+[ -n "$desk" ] || for d in "$HOME/바탕화면" "$HOME/Desktop"; do [ -d "$d" ] && desk="$d" && break; done
 if [ -n "$desk" ] && [ -d "$desk" ] && [ "$desk" != "$HOME" ]; then
   cp "$app" "$desk/EZCAD.desktop" && chmod +x "$desk/EZCAD.desktop"
   # Xfce asks "untrusted launcher?" unless the checksum is stored with the file
