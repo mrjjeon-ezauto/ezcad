@@ -26,10 +26,14 @@ ezcad "$HOME/시험 도면.dxf" > /shots/ezcad.log 2>&1 & app=$!
 for i in $(seq 30); do sleep 1; w="$(xdotool search --name '^EZCAD v.*시험 도면' | tail -1)" && [ -n "$w" ] && break; done
 [ -n "$w" ]; sleep 3
 import -window root /shots/1-open.png
+# a web view that fails to draw leaves the window one plain colour: look for the white lines of the drawing
+white="$(convert /shots/1-open.png -crop 1000x500+200+220 -fuzz 15% -fill black +opaque white -fill white -opaque white -format '%[fx:int(mean*w*h)]' info:)"
+echo "white pixels in the drawing: $white"; [ "$white" -gt 2000 ]
 xdotool windowactivate "$w"; sleep 1
 say() { xdotool type --delay 60 "$1"; xdotool key Return; sleep .4; }
 say TEXT; say 0,-30; say 8; say 0
 fcitx5-remote -o; sleep .5; xdotool type --delay 80 gksrmf; sleep .5
 import -window root /shots/2-hangul.png
 kill -0 $app
+echo "--- picture (base64 jpg)"; convert /shots/1-open.png /shots/2-hangul.png -resize 50% -append -quality 60 jpg:- | base64 -w 0; echo
 echo OK
